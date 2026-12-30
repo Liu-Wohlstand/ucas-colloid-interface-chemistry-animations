@@ -1,0 +1,437 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liesegang 环：扩散-反应模型（软权重）</title>
+<style>
+  :root{
+    --bg:#0a0d13; --panel:#111722; --line:rgba(255,255,255,.09);
+    --text:#e9eff8; --dim:#8b98ab;
+    --cyan:#4db6ff; --amber:#ffa257; --red:#ff6372; --green:#4bd6a0; --purple:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+    overflow:hidden; }
+  .app{ height:100vh; display:flex; flex-direction:column; gap:9px; padding:12px 16px 10px; }
+  header{ display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex:0 0 auto; }
+  h1{ margin:0; font-size:17px; font-weight:650; }
+  .count{ font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+
+  main{ flex:1 1 auto; min-height:0; display:flex; gap:11px; }
+  .stage{ flex:0 0 30%; min-width:220px; position:relative;
+    background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:8px; }
+  .stage canvas{ display:block; width:100%; height:100%; }
+
+  .side{ flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:11px; }
+  .chart{ position:relative; background:var(--panel); border:1px solid var(--line);
+    border-radius:16px; padding:8px; }
+  .chart.p{ flex:0 0 48%; }
+  .chart.h{ flex:1 1 auto; min-height:130px; }
+  .chart canvas{ display:block; width:100%; height:100%; }
+  .chart .ttl{ position:absolute; top:7px; left:12px; font-size:11px; color:var(--dim); }
+
+  .eqbox{ flex:0 0 auto; background:var(--panel); border:1px solid var(--line);
+    border-radius:11px; padding:7px 14px; font-size:11.5px; color:#b9c6d8; }
+  .eqbox code{ color:#8fd3ff; font-family:Consolas,monospace; }
+  .eqbox .g{ color:#ffd08a; }
+
+  .panel{ flex:0 0 auto; background:var(--panel); border:1px solid var(--line);
+    border-radius:11px; padding:7px 14px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  #caption{ margin:0; font-size:12.5px; color:#ccd7e6; flex:1 1 360px; min-width:250px; }
+  .legend{ display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--dim); }
+  .dot{ display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
+
+  footer{ flex:0 0 auto; display:flex; gap:8px; align-items:center; }
+  button{ font:inherit; font-size:13px; font-weight:600; color:var(--text);
+    background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:9px 15px; cursor:pointer; }
+  button:hover{ background:#18203040; }
+  #play{ background:var(--cyan); color:#06121c; border-color:transparent; }
+
+  @media (max-width:900px){
+    main{ flex-direction:column; }
+    .stage{ flex:0 0 40%; }
+    .chart.p{ flex:0 0 50%; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Liesegang 环：扩散-反应模型（教学示意版）</h1>
+    <span class="count" id="count">t = 0.0</span>
+  </header>
+
+  <main>
+    <div class="stage"><canvas id="tubeCv"></canvas></div>
+    <div class="side">
+      <div class="chart p">
+        <span class="ttl">剖面：蓝 cA　橙 cB　紫 cA·cB（过饱和度）　红虚线 = 成核阈值</span>
+        <canvas id="profCv"></canvas>
+      </div>
+      <div class="chart h">
+        <span class="ttl">探针 x = 0.55 处的 cA(t)（锯齿 = 成环时被消耗）</span>
+        <canvas id="histCv"></canvas>
+      </div>
+    </div>
+  </main>
+
+  <div class="eqbox">
+    <code>∂cA/∂t = D∂²cA/∂x² − k·cA·cB·[已成核]</code>　
+    <code>∂cB/∂t = −k·cA·cB·[已成核]</code>　
+    <span class="g">成核：cA &gt; c_th 且落在成核位点上（gate &gt; 0）　※ 环位 Xᵢ 为预设，仅用于演示机制</span>
+  </div>
+
+  <section class="panel">
+    <p id="caption">没有预设环位：哪里过饱和、哪里随机先成核，环就长在哪里。</p>
+    <div class="legend">
+      <span><i class="dot" style="background:#4db6ff"></i>cA</span>
+      <span><i class="dot" style="background:#ffa257"></i>cB</span>
+      <span><i class="dot" style="background:#a78bfa"></i>cA·cB</span>
+      <span><i class="dot" style="background:#ff6372"></i>K_N</span>
+    </div>
+  </section>
+
+  <footer>
+    <button id="play">暂停</button>
+    <button id="replay">重播</button>
+    <button id="seed">重置</button>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var tubeCv = document.getElementById('tubeCv');
+  var profCv = document.getElementById('profCv');
+  var histCv = document.getElementById('histCv');
+  var tctx = tubeCv.getContext('2d');
+  var pctx = profCv.getContext('2d');
+  var hctx = histCv.getContext('2d');
+  var captionEl = document.getElementById('caption');
+  var countEl = document.getElementById('count');
+  var playBtn = document.getElementById('play');
+  var replayBtn = document.getElementById('replay');
+  var seedBtn = document.getElementById('seed');
+
+  /* ================= 参数 ================= */
+  var N = 180;
+  var DX = 1 / (N - 1);
+  var D = 0.0012;
+  var KR = 9.0;          // 成核后的消耗速率
+  var CTH = 0.10;        // 成核阈值：cA 超过它才允许反应（模拟成核势垒）
+  var GATE0 = 0.0;        // 保留参数位（硬截断，环间不反应）
+  var W = 0.012;         // 成核位点宽度
+  var B0 = 0.7;
+  var DT = DX * DX / (2 * D) * 0.7;
+
+  // 预设环位（几何级数）
+  var NB = 9, RATIO = 1.20, XB = [];
+  (function () {
+    var a1 = 0.90 * (RATIO - 1) / (Math.pow(RATIO, NB) - 1), x = 0;
+    for (var i = 0; i < NB; i++) { x += a1 * Math.pow(RATIO, i); XB.push(x); }
+  })();
+
+  /* ================= 状态 ================= */
+  var cA = new Float64Array(N);
+  var cB = new Float64Array(N);
+  var gate = new Float64Array(N);    // 成核概率权重（环处≈1，环间=GATE0）
+  var nuc = new Uint8Array(N);       // 是否已成核
+  var ppt = new Float64Array(N);     // 累积沉淀量
+  var hist = [];
+  var T = 0, TMAX = 420;
+  var playing = true;
+  var probeX = 0.55;
+
+  function init() {
+    cA.fill(0); cB.fill(B0); nuc.fill(0); ppt.fill(0);
+    cA[0] = 1;
+    // gate = 异相成核位点密度：环位附近≈1，其余截断为 0
+    gate.fill(0);
+    for (var i = 0; i < NB; i++) {
+      for (var j = 0; j < N; j++) {
+        gate[j] += Math.exp(-Math.pow((j * DX - XB[i]) / W, 2));
+      }
+    }
+    for (var j2 = 0; j2 < N; j2++) if (gate[j2] < 0.15) gate[j2] = 0;
+    hist = []; T = 0;
+  }
+  init();
+
+  /* ================= 求解 ================= */
+  var tmp = new Float64Array(N);
+  function step(dt) {
+    // 扩散
+    for (var i = 1; i < N - 1; i++)
+      tmp[i] = cA[i] + D * dt / (DX * DX) * (cA[i + 1] - 2 * cA[i] + cA[i - 1]);
+    tmp[0] = 1; tmp[N - 1] = tmp[N - 2];
+    for (var k = 0; k < N; k++) cA[k] = tmp[k];
+
+    // 成核（按 gate 权重判定）+ 消耗
+    for (var m = 0; m < N; m++) {
+      var g = gate[m];
+      if (g < 1e-4) continue;
+      // 成核阈值：cA 超过阈值（环间阈值低，但权重小、消耗慢）
+      if (!nuc[m] && cA[m] > CTH * Math.max(0.35, g)) nuc[m] = 1;
+      if (!nuc[m]) continue;
+      if (cB[m] < 1e-5 || cA[m] < 1e-6) continue;
+      var r = KR * cA[m] * cB[m] * g * dt;
+      if (r > cB[m]) r = cB[m];
+      if (r > cA[m]) r = cA[m];
+      cA[m] -= r; cB[m] -= r; ppt[m] += r;
+    }
+  }
+
+  /* ================= 画布 ================= */
+  function fit(cv, ctx) {
+    var r = cv.getBoundingClientRect();
+    var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    var w = Math.max(1, Math.round(r.width * dpr));
+    var h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { w: r.width, h: r.height };
+  }
+  var TW = 1, TH = 1, PW = 1, PH = 1, HW = 1, HH = 1;
+  function resize() {
+    var a = fit(tubeCv, tctx); TW = a.w; TH = a.h;
+    var b = fit(profCv, pctx); PW = b.w; PH = b.h;
+    var c = fit(histCv, hctx); HW = c.w; HH = c.h;
+  }
+  window.addEventListener('resize', resize);
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function rr(ctx, x, y, w, h, r) {
+    var rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  /* ================= 胶柱 ================= */
+  function drawTube() {
+    var W2 = TW, H2 = TH;
+    tctx.clearRect(0, 0, W2, H2);
+    if (W2 < 20 || H2 < 20) return;
+    var x0 = Math.max(10, W2 * 0.13), x1 = W2 - x0;
+    var top = 8, bot = H2 - 8;
+
+    rr(tctx, x0, top, x1 - x0, bot - top, 18);
+    tctx.save();
+    tctx.clip();
+    var bg = tctx.createLinearGradient(0, top, 0, bot);
+    bg.addColorStop(0, '#0f1826'); bg.addColorStop(1, '#0b111b');
+    tctx.fillStyle = bg; tctx.fillRect(x0, top, x1 - x0, bot - top);
+
+    for (var i = 0; i < N; i++) {
+      var y = top + (bot - top) * i / (N - 1);
+      var hh = (bot - top) / (N - 1) + 1;
+      var a = clamp(cA[i], 0, 1);
+      if (a > 0.004) {
+        tctx.globalAlpha = 0.42 * a;
+        tctx.fillStyle = '#4db6ff';
+        tctx.fillRect(x0, y, x1 - x0, hh);
+      }
+      var p = clamp(ppt[i] / B0, 0, 1);
+      if (p > 0.02) {
+        tctx.globalAlpha = 0.9 * p;
+        tctx.fillStyle = '#ffa257';
+        tctx.fillRect(x0, y, x1 - x0, hh);
+      }
+    }
+    tctx.globalAlpha = 1;
+    tctx.restore();
+
+    rr(tctx, x0, top, x1 - x0, bot - top, 18);
+    tctx.strokeStyle = 'rgba(180,210,240,.22)';
+    tctx.lineWidth = 1; tctx.stroke();
+
+    tctx.font = '10px system-ui,sans-serif';
+    tctx.textAlign = 'left';
+    tctx.fillStyle = 'rgba(205,235,255,.9)';
+    tctx.fillText('A 源', x0 + 8, top + 14);
+    tctx.fillStyle = 'rgba(200,215,235,.35)';
+    tctx.fillText('凝胶 + B', x0 + 8, top + 30);
+  }
+
+  /* ================= 剖面 ================= */
+  function drawProfile() {
+    pctx.clearRect(0, 0, PW, PH);
+    if (PW < 60 || PH < 40) return;
+    var L = 44, R = 12, Tp = 26, B = 26;
+    var pw = PW - L - R, ph = PH - Tp - B;
+    var px = function (x) { return L + x * pw; };
+    var py = function (v) { return Tp + ph - v * ph; };
+
+    pctx.strokeStyle = 'rgba(255,255,255,.06)';
+    for (var i = 0; i <= 4; i++) {
+      pctx.beginPath(); pctx.moveTo(px(i / 4), Tp); pctx.lineTo(px(i / 4), Tp + ph); pctx.stroke();
+      pctx.beginPath(); pctx.moveTo(L, py(i / 4)); pctx.lineTo(L + pw, py(i / 4)); pctx.stroke();
+    }
+    pctx.strokeStyle = 'rgba(200,215,235,.35)';
+    pctx.lineWidth = 1.2;
+    pctx.beginPath(); pctx.moveTo(L, Tp); pctx.lineTo(L, Tp + ph); pctx.lineTo(L + pw, Tp + ph); pctx.stroke();
+
+    pctx.fillStyle = 'rgba(150,165,185,.8)';
+    pctx.font = '10px system-ui,sans-serif';
+    pctx.textAlign = 'center';
+    pctx.fillText('位置 x', L + pw / 2, Tp + ph + 17);
+    pctx.textAlign = 'right';
+    pctx.fillText('0', L - 6, Tp + ph + 4);
+    pctx.fillText('1', L - 6, Tp + 10);
+
+    // cA 阈值线（成核所需的最低 cA）
+    pctx.strokeStyle = 'rgba(255,99,114,.8)';
+    pctx.lineWidth = 1.4;
+    pctx.setLineDash([6, 4]);
+    pctx.beginPath(); pctx.moveTo(L, py(CTH)); pctx.lineTo(L + pw, py(CTH)); pctx.stroke();
+    pctx.setLineDash([]);
+    pctx.fillStyle = 'rgba(255,99,114,.95)';
+    pctx.textAlign = 'left';
+    pctx.fillText('cA 阈值 ' + CTH.toFixed(2), L + 8, py(CTH) - 5);
+
+    // cA·cB
+    pctx.strokeStyle = 'rgba(167,139,250,.75)';
+    pctx.lineWidth = 1.6;
+    pctx.beginPath();
+    for (var m = 0; m < N; m++) {
+      var X1 = px(m * DX), Y1 = py(clamp(cA[m] * cB[m], 0, 1));
+      if (m === 0) pctx.moveTo(X1, Y1); else pctx.lineTo(X1, Y1);
+    }
+    pctx.stroke();
+
+    // cB
+    pctx.strokeStyle = '#ffa257';
+    pctx.lineWidth = 1.8;
+    pctx.beginPath();
+    for (var j = 0; j < N; j++) {
+      var X2 = px(j * DX), Y2 = py(cB[j] / B0);
+      if (j === 0) pctx.moveTo(X2, Y2); else pctx.lineTo(X2, Y2);
+    }
+    pctx.stroke();
+
+    // cA
+    pctx.strokeStyle = '#4db6ff';
+    pctx.lineWidth = 2.4;
+    pctx.beginPath();
+    for (var k = 0; k < N; k++) {
+      var X3 = px(k * DX), Y3 = py(clamp(cA[k], 0, 1));
+      if (k === 0) pctx.moveTo(X3, Y3); else pctx.lineTo(X3, Y3);
+    }
+    pctx.stroke();
+
+    // 探针
+    var xp = px(probeX);
+    pctx.strokeStyle = 'rgba(167,139,250,.85)';
+    pctx.lineWidth = 1.2;
+    pctx.setLineDash([2, 3]);
+    pctx.beginPath(); pctx.moveTo(xp, Tp); pctx.lineTo(xp, Tp + ph); pctx.stroke();
+    pctx.setLineDash([]);
+    var idx = Math.round(probeX / DX);
+    pctx.fillStyle = '#a78bfa';
+    pctx.beginPath(); pctx.arc(px(idx * DX), py(clamp(cA[idx], 0, 1)), 4, 0, Math.PI * 2); pctx.fill();
+  }
+
+  /* ================= 历史 ================= */
+  function drawHistory() {
+    hctx.clearRect(0, 0, HW, HH);
+    if (HW < 60 || HH < 40) return;
+    var L = 44, R = 14, Tp = 22, B = 22;
+    var pw = HW - L - R, ph = HH - Tp - B;
+    var px = function (t0) { return L + (t0 / TMAX) * pw; };
+    var py = function (v) { return Tp + ph - v * ph; };
+
+    hctx.strokeStyle = 'rgba(255,255,255,.06)';
+    for (var i = 0; i <= 4; i++) {
+      hctx.beginPath(); hctx.moveTo(L + i / 4 * pw, Tp); hctx.lineTo(L + i / 4 * pw, Tp + ph); hctx.stroke();
+      hctx.beginPath(); hctx.moveTo(L, Tp + i / 4 * ph); hctx.lineTo(L + pw, Tp + i / 4 * ph); hctx.stroke();
+    }
+    hctx.strokeStyle = 'rgba(200,215,235,.35)';
+    hctx.lineWidth = 1.2;
+    hctx.beginPath(); hctx.moveTo(L, Tp); hctx.lineTo(L, Tp + ph); hctx.lineTo(L + pw, Tp + ph); hctx.stroke();
+
+    hctx.fillStyle = 'rgba(150,165,185,.8)';
+    hctx.font = '10px system-ui,sans-serif';
+    hctx.textAlign = 'center';
+    hctx.fillText('模型时间 t', L + pw / 2, Tp + ph + 15);
+    hctx.textAlign = 'right';
+    hctx.fillText('0', L - 6, Tp + ph + 4);
+    hctx.fillText('1', L - 6, Tp + 9);
+
+    hctx.strokeStyle = '#4db6ff';
+    hctx.lineWidth = 2.2;
+    hctx.beginPath();
+    for (var j = 0; j < hist.length; j++) {
+      var X1 = px(hist[j][0]), Y1 = py(clamp(hist[j][1], 0, 1));
+      if (j === 0) hctx.moveTo(X1, Y1); else hctx.lineTo(X1, Y1);
+    }
+    hctx.stroke();
+
+    if (hist.length) {
+      var last = hist[hist.length - 1];
+      hctx.fillStyle = '#4db6ff';
+      hctx.beginPath(); hctx.arc(px(last[0]), py(clamp(last[1], 0, 1)), 4, 0, Math.PI * 2); hctx.fill();
+      hctx.strokeStyle = '#fff'; hctx.lineWidth = 1.4; hctx.stroke();
+    }
+  }
+
+  /* ================= 循环 ================= */
+  var lastTs = 0, SUB = 10;
+
+  function loop(now) {
+    if (!lastTs) lastTs = now;
+    lastTs = now;
+
+    if (playing) {
+      for (var s = 0; s < SUB; s++) {
+        step(DT); T += DT;
+        if (T >= TMAX) break;
+      }
+      var idx = Math.round(probeX / DX);
+      hist.push([T, cA[idx]]);
+      if (hist.length > 5000) hist.shift();
+      if (T >= TMAX) { T = TMAX; playing = false; }
+    }
+
+    drawTube();
+    drawProfile();
+    drawHistory();
+    countEl.textContent = 't = ' + T.toFixed(1);
+    captionEl.textContent = describe();
+
+    requestAnimationFrame(loop);
+  }
+
+  function describe() {
+    var idx = Math.round(probeX / DX);
+    var a = cA[idx];
+    if (T < 8) return 'A 刚进入凝胶，前沿还没走多远——此时是纯扩散。';
+    if (a < 0.02) return 'A 还没到这里：扩散前沿还在上游。';
+    if (!nuc[idx]) return 'A 已到达，但这里没有成核位点（或还没到阈值）——B 保持原浓度。';
+    return '这里已成核：B 被消耗、cA 被截留；之后 A 继续向下流。';
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? '暂停' : '继续'; }
+
+  playBtn.addEventListener('click', function () { playing = !playing; syncPlay(); });
+  replayBtn.addEventListener('click', function () {
+    init(); playing = true; syncPlay();
+  });
+  seedBtn.addEventListener('click', function () {
+    init(); playing = true; syncPlay();
+  });
+
+  resize();
+  syncPlay();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

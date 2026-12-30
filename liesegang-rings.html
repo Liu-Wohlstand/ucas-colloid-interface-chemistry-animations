@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liesegang 环：浓度为什么会“累积”</title>
+<style>
+  :root{
+    --bg:#0a0d13; --panel:#111722; --line:rgba(255,255,255,.09);
+    --text:#e9eff8; --dim:#8b98ab;
+    --cyan:#4db6ff; --amber:#ffa257; --red:#ff6372; --green:#4bd6a0; --purple:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+    overflow:hidden; }
+  .app{ height:100vh; display:flex; flex-direction:column; gap:10px; padding:14px 18px 12px; }
+  header{ display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex:0 0 auto; }
+  h1{ margin:0; font-size:18px; font-weight:650; letter-spacing:.2px; }
+  .count{ font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+
+  main{ flex:1 1 auto; min-height:0; display:flex; gap:12px; }
+
+  .stage{ flex:0 0 34%; min-width:260px; position:relative;
+    background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:8px; }
+  .stage canvas{ display:block; width:100%; height:100%; }
+
+  .side{ flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:12px; }
+  .chart{ position:relative; background:var(--panel); border:1px solid var(--line);
+    border-radius:16px; padding:8px; }
+  .chart.p{ flex:0 0 46%; }
+  .chart.h{ flex:1 1 auto; min-height:150px; }
+  .chart canvas{ display:block; width:100%; height:100%; }
+  .chart .ttl{ position:absolute; top:8px; left:12px; font-size:11px; color:var(--dim);
+    letter-spacing:.3px; pointer-events:none; }
+
+  .panel{ flex:0 0 auto; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:10px 14px; display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
+  .chips{ display:flex; gap:6px; }
+  .chip{ font-size:11px; line-height:1; padding:5px 10px; border-radius:999px;
+    border:1px solid var(--line); color:var(--dim); transition:background .2s,color .2s,border-color .2s; }
+  .chip.on{ color:#071016; border-color:transparent; font-weight:600; background:var(--cyan); }
+  .chip.on.nuc{ background:var(--amber); }
+  .chip.on.dep{ background:var(--green); }
+  #caption{ margin:0; font-size:13px; line-height:1.5; color:#ccd7e6; flex:1 1 420px; min-width:280px; }
+  .legend{ display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--dim); }
+  .dot{ display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; vertical-align:0; }
+
+  footer{ flex:0 0 auto; display:flex; gap:10px; }
+  button{ font:inherit; font-size:14px; font-weight:600; color:var(--text);
+    background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:10px 18px; cursor:pointer; }
+  button:hover{ background:#18203040; }
+  #play{ background:var(--cyan); color:#06121c; border-color:transparent; }
+  #speed{ min-width:70px; }
+
+  @media (max-width:900px){
+    .app{ padding:10px; }
+    main{ flex-direction:column; }
+    .stage{ flex:0 0 46%; }
+    .side{ flex-direction:column; }
+    .chart.p{ flex:0 0 50%; }
+    h1{ font-size:16px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Liesegang 环：浓度为什么会“累积”</h1>
+    <span class="count" id="count">第 0 / 9 圈</span>
+  </header>
+
+  <main>
+    <div class="stage"><canvas id="tubeCv"></canvas></div>
+
+    <div class="side">
+      <div class="chart p">
+        <span class="ttl">浓度剖面　c(x)　（蓝 = A，橙 = B）</span>
+        <canvas id="profCv"></canvas>
+      </div>
+      <div class="chart h">
+        <span class="ttl">探针点的浓度–时间　（蓝 = cA，紫 = 过饱和度 S）</span>
+        <canvas id="histCv"></canvas>
+      </div>
+    </div>
+  </main>
+
+  <section class="panel">
+    <div class="chips">
+      <span class="chip" data-chip="0">扩散</span>
+      <span class="chip" data-chip="1">过饱和</span>
+      <span class="chip" data-chip="2">成核</span>
+      <span class="chip" data-chip="3">贫化</span>
+    </div>
+    <p id="caption">A 从上方溶液向凝胶里扩散，B 已经均匀溶在凝胶中。</p>
+    <div class="legend">
+      <span><i class="dot" style="background:#4db6ff"></i>A 的浓度 cA</span>
+      <span><i class="dot" style="background:#ffa257"></i>B 的浓度 cB</span>
+      <span><i class="dot" style="background:#a78bfa"></i>过饱和度 S</span>
+    </div>
+  </section>
+
+  <footer>
+    <button id="play">暂停</button>
+    <button id="replay">重播</button>
+    <button id="speed">1×</button>
+    <button id="probe">切换探针</button>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var tubeCv = document.getElementById('tubeCv');
+  var profCv = document.getElementById('profCv');
+  var histCv = document.getElementById('histCv');
+  var tctx = tubeCv.getContext('2d');
+  var pctx = profCv.getContext('2d');
+  var hctx = histCv.getContext('2d');
+  var captionEl = document.getElementById('caption');
+  var countEl = document.getElementById('count');
+  var playBtn = document.getElementById('play');
+  var replayBtn = document.getElementById('replay');
+  var speedBtn = document.getElementById('speed');
+  var probeBtn = document.getElementById('probe');
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
+
+  var CFG = { bands: 9, ratio: 1.20, lead: 2.2, span: 34, cn: 1.00, cg: 0.45 };
+
+  var X = [], TB = [];
+  (function buildBands() {
+    var r = CFG.ratio, n = CFG.bands;
+    var a1 = 0.90 * (r - 1) / (Math.pow(r, n) - 1);
+    var x = 0;
+    for (var i = 0; i < n; i++) { x += a1 * Math.pow(r, i); X.push(x); }
+    var last = X[n - 1];
+    for (var j = 0; j < n; j++) TB.push(CFG.lead + CFG.span * (X[j] / last));
+  })();
+  var END = CFG.lead + CFG.span;
+
+  function fit(cv, ctx) {
+    var r = cv.getBoundingClientRect();
+    var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    var w = Math.max(1, Math.round(r.width * dpr));
+    var h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { w: r.width, h: r.height };
+  }
+  var TW = 1, TH = 1, PW = 1, PH = 1, HW = 1, HH = 1;
+  function resize() {
+    var a = fit(tubeCv, tctx); TW = a.w; TH = a.h;
+    var b = fit(profCv, pctx); PW = b.w; PH = b.h;
+    var c = fit(histCv, hctx); HW = c.w; HH = c.h;
+  }
+  window.addEventListener('resize', resize);
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function rr(ctx, x, y, w, h, r) {
+    var rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  // A 的“无限供给”扩散剖面
+  function cInf(x, t) {
+    var fr = clamp((t - CFG.lead) / CFG.span, 0, 1);
+    var xf = 0.94 * fr;
+    return 1 / (1 + Math.exp((x - xf) / 0.055));
+  }
+
+  // 某点 (x,t) 的 cA、cB
+  function conc(x, t, k) {
+    var ci = cInf(x, t);
+    var a = ci, b = 0.7;
+    for (var i = 0; i <= k; i++) {
+      var age = t - TB[i];
+      if (age < 0) continue;
+      var g = Math.exp(-Math.pow((x - X[i]) / 0.05, 2));
+      var heal = Math.exp(-age / 7);
+      a -= ci * 0.55 * g * heal;
+      b -= 0.7 * g;
+    }
+    return [clamp(a, 0, 1), clamp(b, 0, 1)];
+  }
+
+  var t = 0, playing = true, speed = 1, done = false, lastTs = 0;
+  var shownPhase = '', shownK = -1;
+  var probeIdx = 6;
+
+  function formedCount(tt) {
+    var k = -1;
+    for (var i = 0; i < TB.length; i++) if (tt >= TB[i]) k = i;
+    return k;
+  }
+  function stateAt(tt) {
+    var k = formedCount(tt);
+    if (k === TB.length - 1 && tt >= TB[k] + 4.0) return { k: k, phase: 'done' };
+    if (k < 0) return { k: k, phase: tt < CFG.lead * 0.7 ? 'start' : 'fill' };
+    var age = tt - TB[k];
+    if (age < 0.75) return { k: k, phase: 'nucleate' };
+    if (age < 2.1) return { k: k, phase: 'deplete' };
+    return { k: k, phase: 'fill' };
+  }
+
+  var TEXT = {
+    start:    'A 从上方溶液向凝胶里扩散，B 已经均匀溶在凝胶中。',
+    fill:     '前沿过处，A 的浓度不断升高——上游一直在供料，这就是“累积”。',
+    nucleate: '越过成核阈值：局部突然大量成核，析出一圈沉淀。',
+    deplete:  '沉淀把附近的 B 吃光，该处不再消耗 A——但 A 还在往下送，浓度继续涨。',
+    done:     '九圈长成。每个环处 B 已耗尽，但 cA 仍在上升：消耗只发生一次，供给从不停。'
+  };
+  var CHIP = { start: 0, fill: 1, nucleate: 2, deplete: 3, done: -1 };
+
+  function drawTube(tt, k) {
+    var W = TW, H = TH;
+    tctx.clearRect(0, 0, W, H);
+    if (W < 20 || H < 20) return;
+
+    var x0 = Math.max(10, W * 0.10), x1 = W - x0;
+    var top = 8, bot = H - 8;
+    var liq = clamp(H * 0.10, 30, 56);
+    var gy0 = top + liq, gy1 = bot;
+
+    var fr = clamp((tt - CFG.lead) / CFG.span, 0, 1);
+    var xf = 0.94 * fr;
+
+    rr(tctx, x0, top, x1 - x0, bot - top, 18);
+    tctx.save();
+    tctx.clip();
+
+    var bg = tctx.createLinearGradient(0, gy0, 0, gy1);
+    bg.addColorStop(0, '#0f1826');
+    bg.addColorStop(1, '#0b111b');
+    tctx.fillStyle = bg;
+    tctx.fillRect(x0, gy0, x1 - x0, gy1 - gy0);
+
+    var lq = tctx.createLinearGradient(0, top, 0, gy0);
+    lq.addColorStop(0, 'rgba(77,182,255,.50)');
+    lq.addColorStop(1, 'rgba(77,182,255,.20)');
+    tctx.fillStyle = lq;
+    tctx.fillRect(x0, top, x1 - x0, liq);
+
+    for (var y = gy0; y < gy1; y += 2) {
+      var xn = (y - gy0) / (gy1 - gy0);
+      var a = conc(xn, tt, k)[0];
+      var al = 0.34 * a;
+      if (al > 0.006) {
+        tctx.globalAlpha = al;
+        tctx.fillStyle = 'rgba(77,182,255,1)';
+        tctx.fillRect(x0, y, x1 - x0, 2);
+      }
+    }
+    tctx.globalAlpha = 1;
+
+    for (var i = 0; i <= k; i++) {
+      var age = tt - TB[i];
+      var grow = clamp(age * 3.2, 0, 1);
+      var yc = gy0 + X[i] * (gy1 - gy0);
+      var bh = (3.0 + 7.0 * Math.sqrt(X[i])) * (0.45 + 0.55 * grow);
+      var alpha = 0.95 * grow;
+
+      var g = tctx.createLinearGradient(0, yc - bh / 2, 0, yc + bh / 2);
+      g.addColorStop(0, 'rgba(255,162,87,0)');
+      g.addColorStop(0.5, 'rgba(255,162,87,' + alpha.toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(255,162,87,0)');
+      tctx.fillStyle = g;
+      tctx.fillRect(x0, yc - bh / 2, x1 - x0, bh);
+
+      tctx.fillStyle = 'rgba(255,224,190,' + (0.85 * alpha).toFixed(3) + ')';
+      tctx.fillRect(x0, yc - 0.6, x1 - x0, 1.2);
+    }
+
+    if (fr > 0.001 && fr < 0.999) {
+      var yf = gy0 + xf * (gy1 - gy0);
+      tctx.strokeStyle = 'rgba(140,210,255,.55)';
+      tctx.setLineDash([4, 4]);
+      tctx.lineWidth = 1;
+      tctx.beginPath();
+      tctx.moveTo(x0 + 5, yf); tctx.lineTo(x1 - 5, yf);
+      tctx.stroke();
+      tctx.setLineDash([]);
+      tctx.fillStyle = 'rgba(160,220,255,.85)';
+      tctx.font = '9px system-ui,sans-serif';
+      tctx.textAlign = 'right';
+      tctx.fillText('扩散前沿', x1 - 7, yf - 4);
+    }
+
+    var py = gy0 + X[probeIdx] * (gy1 - gy0);
+    tctx.strokeStyle = 'rgba(167,139,250,.75)';
+    tctx.setLineDash([3, 3]);
+    tctx.beginPath();
+    tctx.moveTo(x0 + 5, py); tctx.lineTo(x1 - 5, py);
+    tctx.stroke();
+    tctx.setLineDash([]);
+
+    tctx.restore();
+
+    rr(tctx, x0, top, x1 - x0, bot - top, 18);
+    tctx.strokeStyle = 'rgba(180,210,240,.22)';
+    tctx.lineWidth = 1;
+    tctx.stroke();
+
+    tctx.font = '10px system-ui,sans-serif';
+    tctx.textAlign = 'left';
+    tctx.fillStyle = 'rgba(205,235,255,.9)';
+    tctx.fillText('A 溶液', x0 + 9, top + 16);
+    tctx.fillStyle = 'rgba(200,215,235,.32)';
+    tctx.fillText('凝胶 + B', x0 + 9, gy0 + 15);
+
+    tctx.fillStyle = 'rgba(167,139,250,.85)';
+    tctx.textAlign = 'right';
+    tctx.fillText('探针', x1 - 7, py - 4);
+  }
+
+  function drawProfile(tt, k) {
+    var W = PW, H = PH;
+    pctx.clearRect(0, 0, W, H);
+    if (W < 60 || H < 40) return;
+
+    var L = 44, R = 12, T = 26, B = 28;
+    var pw = W - L - R, ph = H - T - B;
+    var px = function (x) { return L + x * pw; };
+    var py = function (v) { return T + ph - v * ph; };
+
+    pctx.strokeStyle = 'rgba(255,255,255,.06)';
+    pctx.lineWidth = 1;
+    for (var gx = 0; gx <= 1.0001; gx += 0.25) {
+      pctx.beginPath(); pctx.moveTo(px(gx), T); pctx.lineTo(px(gx), T + ph); pctx.stroke();
+    }
+    for (var gy = 0; gy <= 1.0001; gy += 0.25) {
+      pctx.beginPath(); pctx.moveTo(L, py(gy)); pctx.lineTo(L + pw, py(gy)); pctx.stroke();
+    }
+
+    pctx.strokeStyle = 'rgba(200,215,235,.35)';
+    pctx.lineWidth = 1.2;
+    pctx.beginPath(); pctx.moveTo(L, T); pctx.lineTo(L, T + ph); pctx.lineTo(L + pw, T + ph); pctx.stroke();
+
+    pctx.fillStyle = 'rgba(150,165,185,.8)';
+    pctx.font = '10px system-ui,sans-serif';
+    pctx.textAlign = 'center';
+    pctx.fillText('位置 x（0 顶 → 1 底）', L + pw / 2, T + ph + 18);
+    pctx.save();
+    pctx.translate(12, T + ph / 2);
+    pctx.rotate(-Math.PI / 2);
+    pctx.fillText('浓度', 0, 0);
+    pctx.restore();
+    pctx.textAlign = 'right';
+    pctx.fillText('0', L - 6, T + ph + 4);
+    pctx.fillText('1', L - 6, T + 10);
+
+    for (var i = 0; i <= k; i++) {
+      pctx.strokeStyle = 'rgba(255,162,87,.35)';
+      pctx.setLineDash([3, 3]);
+      pctx.beginPath();
+      pctx.moveTo(px(X[i]), T); pctx.lineTo(px(X[i]), T + ph);
+      pctx.stroke();
+      pctx.setLineDash([]);
+    }
+
+    pctx.strokeStyle = '#ffa257';
+    pctx.lineWidth = 1.8;
+    pctx.beginPath();
+    var started = false;
+    for (var xx = 0; xx <= 1.0001; xx += 0.004) {
+      var v = conc(xx, tt, k)[1];
+      var X1 = px(xx), Y1 = py(v);
+      if (!started) { pctx.moveTo(X1, Y1); started = true; } else pctx.lineTo(X1, Y1);
+    }
+    pctx.stroke();
+
+    pctx.strokeStyle = '#4db6ff';
+    pctx.lineWidth = 2.4;
+    pctx.beginPath();
+    started = false;
+    for (var x2 = 0; x2 <= 1.0001; x2 += 0.004) {
+      var v2 = conc(x2, tt, k)[0];
+      var X2 = px(x2), Y2 = py(v2);
+      if (!started) { pctx.moveTo(X2, Y2); started = true; } else pctx.lineTo(X2, Y2);
+    }
+    pctx.stroke();
+
+    var xp = X[probeIdx];
+    pctx.strokeStyle = 'rgba(167,139,250,.9)';
+    pctx.lineWidth = 1.4;
+    pctx.beginPath(); pctx.moveTo(px(xp), T); pctx.lineTo(px(xp), T + ph); pctx.stroke();
+    pctx.fillStyle = '#a78bfa';
+    pctx.beginPath(); pctx.arc(px(xp), py(conc(xp, tt, k)[0]), 4, 0, Math.PI * 2); pctx.fill();
+
+    var fr = clamp((tt - CFG.lead) / CFG.span, 0, 1);
+    if (fr > 0.01 && fr < 0.999) {
+      pctx.strokeStyle = 'rgba(140,210,255,.5)';
+      pctx.setLineDash([4, 4]);
+      pctx.beginPath();
+      pctx.moveTo(px(0.94 * fr), T); pctx.lineTo(px(0.94 * fr), T + ph);
+      pctx.stroke();
+      pctx.setLineDash([]);
+    }
+  }
+
+  function drawHistory(tt) {
+    var W = HW, H = HH;
+    hctx.clearRect(0, 0, W, H);
+    if (W < 60 || H < 40) return;
+
+    var L = 44, R = 14, T = 26, B = 28;
+    var pw = W - L - R, ph = H - T - B;
+    var TMAX = END + 4;
+    var px = function (t0) { return L + (t0 / TMAX) * pw; };
+    var py = function (v) { return T + ph - v * ph; };
+
+    hctx.strokeStyle = 'rgba(255,255,255,.06)';
+    hctx.lineWidth = 1;
+    for (var i = 0; i <= 4; i++) {
+      var xv = i / 4;
+      hctx.beginPath(); hctx.moveTo(L + xv * pw, T); hctx.lineTo(L + xv * pw, T + ph); hctx.stroke();
+      hctx.beginPath(); hctx.moveTo(L, T + xv * ph); hctx.lineTo(L + pw, T + xv * ph); hctx.stroke();
+    }
+
+    hctx.strokeStyle = 'rgba(200,215,235,.35)';
+    hctx.lineWidth = 1.2;
+    hctx.beginPath(); hctx.moveTo(L, T); hctx.lineTo(L, T + ph); hctx.lineTo(L + pw, T + ph); hctx.stroke();
+
+    hctx.fillStyle = 'rgba(150,165,185,.8)';
+    hctx.font = '10px system-ui,sans-serif';
+    hctx.textAlign = 'center';
+    hctx.fillText('时间 t（秒）', L + pw / 2, T + ph + 18);
+    hctx.textAlign = 'right';
+    hctx.fillText('0', L - 6, T + ph + 4);
+    hctx.fillText('1', L - 6, T + 10);
+
+    var k = formedCount(tt);
+    for (var j = 0; j <= k; j++) {
+      hctx.strokeStyle = 'rgba(255,162,87,.30)';
+      hctx.setLineDash([3, 3]);
+      hctx.beginPath();
+      hctx.moveTo(px(TB[j]), T); hctx.lineTo(px(TB[j]), T + ph);
+      hctx.stroke();
+      hctx.setLineDash([]);
+    }
+
+    hctx.strokeStyle = 'rgba(255,99,114,.45)';
+    hctx.setLineDash([5, 4]);
+    hctx.beginPath(); hctx.moveTo(L, py(CFG.cn)); hctx.lineTo(L + pw, py(CFG.cn)); hctx.stroke();
+    hctx.strokeStyle = 'rgba(75,214,160,.45)';
+    hctx.beginPath(); hctx.moveTo(L, py(CFG.cg)); hctx.lineTo(L + pw, py(CFG.cg)); hctx.stroke();
+    hctx.setLineDash([]);
+
+    hctx.fillStyle = 'rgba(255,99,114,.7)';
+    hctx.textAlign = 'left';
+    hctx.fillText('cₙ', L + pw - 18, py(CFG.cn) - 4);
+    hctx.fillStyle = 'rgba(75,214,160,.7)';
+    hctx.fillText('c_g', L + pw - 18, py(CFG.cg) - 4);
+
+    var xp = X[probeIdx];
+
+    hctx.strokeStyle = 'rgba(167,139,250,.85)';
+    hctx.lineWidth = 1.8;
+    hctx.beginPath();
+    var st = false;
+    for (var t1 = 0; t1 <= tt; t1 += 0.15) {
+      var kk = formedCount(t1);
+      var cc = conc(xp, t1, kk);
+      var S = Math.min(1, cc[0] * cc[1] / 0.7);
+      var X1 = px(t1), Y1 = py(S);
+      if (!st) { hctx.moveTo(X1, Y1); st = true; } else hctx.lineTo(X1, Y1);
+    }
+    hctx.stroke();
+
+    hctx.strokeStyle = '#4db6ff';
+    hctx.lineWidth = 2.4;
+    hctx.beginPath();
+    st = false;
+    for (var t2 = 0; t2 <= tt; t2 += 0.15) {
+      var k2 = formedCount(t2);
+      var cA2 = conc(xp, t2, k2)[0];
+      var X2 = px(t2), Y2 = py(cA2);
+      if (!st) { hctx.moveTo(X2, Y2); st = true; } else hctx.lineTo(X2, Y2);
+    }
+    hctx.stroke();
+
+    var ccNow = conc(xp, tt, k);
+    hctx.fillStyle = '#4db6ff';
+    hctx.beginPath(); hctx.arc(px(tt), py(ccNow[0]), 4.5, 0, Math.PI * 2); hctx.fill();
+    hctx.strokeStyle = '#fff'; hctx.lineWidth = 1.5; hctx.stroke();
+
+    hctx.fillStyle = 'rgba(167,139,250,.85)';
+    hctx.font = '10px system-ui,sans-serif';
+    hctx.textAlign = 'left';
+    hctx.fillText('探针：第 ' + (probeIdx + 1) + ' 圈处（x = ' + X[probeIdx].toFixed(2) + '）', L + 8, T - 8);
+  }
+
+  function updateUI(tt, st) {
+    if (st.phase !== shownPhase) {
+      shownPhase = st.phase;
+      captionEl.textContent = TEXT[st.phase];
+      var want = CHIP[st.phase];
+      chips.forEach(function (el) {
+        var on = Number(el.getAttribute('data-chip')) === want;
+        el.classList.toggle('on', on);
+        el.classList.toggle('nuc', on && want === 2);
+        el.classList.toggle('dep', on && want === 3);
+      });
+    }
+    var k = Math.max(0, st.k + 1);
+    if (k !== shownK) {
+      shownK = k;
+      countEl.textContent = '第 ' + k + ' / ' + CFG.bands + ' 圈';
+    }
+  }
+
+  function render() {
+    var st = stateAt(t);
+    drawTube(t, st.k);
+    drawProfile(t, st.k);
+    drawHistory(t);
+    updateUI(t, st);
+  }
+
+  function loop(now) {
+    if (!lastTs) lastTs = now;
+    var dt = clamp((now - lastTs) / 1000, 0, 0.05);
+    lastTs = now;
+    if (playing && !done) {
+      t += dt * speed;
+      if (t >= END + 4.2) { t = END + 4.2; done = true; playing = false; syncPlay(); }
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function syncPlay() {
+    playBtn.textContent = done ? '重播' : (playing ? '暂停' : '继续');
+  }
+
+  playBtn.addEventListener('click', function () {
+    if (done) { restart(); return; }
+    playing = !playing;
+    syncPlay();
+  });
+  replayBtn.addEventListener('click', restart);
+  speedBtn.addEventListener('click', function () {
+    speed = speed === 1 ? 2 : (speed === 2 ? 0.5 : 1);
+    speedBtn.textContent = speed + '×';
+  });
+  probeBtn.addEventListener('click', function () {
+    probeIdx = (probeIdx + 1) % CFG.bands;
+  });
+
+  function restart() {
+    t = 0; done = false; playing = true; shownPhase = ''; shownK = -1;
+    syncPlay();
+  }
+
+  document.addEventListener('visibilitychange', function () { lastTs = 0; });
+
+  resize();
+  syncPlay();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
