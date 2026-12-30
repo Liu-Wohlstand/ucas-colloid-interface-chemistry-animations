@@ -1,0 +1,346 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>弹道 vs 过阻尼：布朗运动的两个极限</title>
+<style>
+  :root{ --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee; }
+  *{box-sizing:border-box}
+  body{ margin:0; padding:18px 20px 40px; background:#fbfbfa; color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif; }
+  main{ max-width:1180px; margin:0 auto; }
+  h1{ font-size:1.35em; color:#0b3d91; margin:0 0 .15em; }
+  .sub{ color:var(--sub); font-size:.9em; margin:0 0 14px; }
+  .row{ display:flex; gap:14px; flex-wrap:wrap; }
+  .card{ flex:1 1 380px; background:#fff; border:1px solid var(--line);
+    border-radius:12px; padding:10px 12px; }
+  .card h2{ font-size:1em; margin:0 0 6px; }
+  .card .tag{ font-size:.82em; color:var(--sub); }
+  canvas{ display:block; width:100%; height:auto; }
+  .wide{ margin-top:14px; }
+  .ctrl{ display:flex; gap:14px; align-items:center; margin-top:14px; flex-wrap:wrap;
+    background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 16px; }
+  button{ font:inherit; padding:.45em 1.1em; border:1px solid #c3cad6; border-radius:8px;
+    background:#fff; cursor:pointer; }
+  button:hover{ background:#eef2f8; }
+  .read{ font-size:.9em; color:#374151; font-variant-numeric:tabular-nums; }
+  .expo{ margin-top:14px; padding:10px 16px; border-radius:12px;
+    background:#fff8e6; border-left:4px solid #e0a800; font-size:.92em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>弹道 vs 过阻尼：布朗运动的两个极限</h1>
+  <p class="sub">左边 t ≪ τp（惯性主导，⟨x²⟩∝t²）；右边 t ≫ τp（摩擦主导，⟨x²⟩∝t）。下方是双对数 MSD 曲线。</p>
+
+  <div class="row">
+    <div class="card">
+      <h2>弹道区　t ≪ τp</h2>
+      <p class="tag">m·d²x/dt² ≈ R(t)：匀速直线，⟨x²⟩ = (kT/m)t²</p>
+      <canvas id="ballCv" width="800" height="640"></canvas>
+    </div>
+    <div class="card">
+      <h2>过阻尼 / 扩散　t ≫ τp</h2>
+      <p class="tag">γ·dx/dt = R(t)：随机游走，⟨x²⟩ = 2Dt</p>
+      <canvas id="diffCv" width="800" height="640"></canvas>
+    </div>
+  </div>
+
+  <div class="card wide">
+    <h2>均方位移 MSD（双对数）</h2>
+    <p class="tag">虚线 = 两种近似；实线 = 完整 Langevin 解 ⟨x²⟩ = 2[t − τ(1−e<sup>−t/τ</sup>)]</p>
+    <canvas id="msdCv" width="1100" height="460"></canvas>
+  </div>
+
+  <div class="ctrl">
+    <button id="play">⏸ 暂停</button>
+    <button id="reset">↺ 重置</button>
+    <button id="speed">1×</button>
+    <span class="read" id="read">t = 0.0</span>
+    <span class="read" id="read2">t/τp = 0.0</span>
+  </div>
+
+  <div class="expo" id="expo">左下角开始，粒子从原点出发；拖动时间看它的轨迹。</div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var ballCv = document.getElementById("ballCv");
+  var diffCv = document.getElementById("diffCv");
+  var msdCv  = document.getElementById("msdCv");
+  var bctx = ballCv.getContext("2d");
+  var dctx = diffCv.getContext("2d");
+  var mctx = msdCv.getContext("2d");
+
+  /* ============ 归一化单位：m=1, kT=1, τp=1 ============ */
+  var TAU = 1;
+  var BALL_SMAX = 1;      // 弹道模拟到 s=1
+  var DIFF_SMAX = 20;     // 扩散模拟到 s=20
+  var DS = 0.01;
+  var D = 1;              // 扩散系数 D = kT/γ = 1
+
+  /* ============ 弹道轨迹 ============ */
+  var ballPath = [];
+  function initBall() {
+    var ang = Math.random() * Math.PI * 2;
+    var vx = Math.cos(ang), vy = Math.sin(ang);
+    ballPath = [];
+    for (var s = 0; s <= BALL_SMAX + 1e-9; s += DS) {
+      ballPath.push([vx * s, vy * s]);
+    }
+  }
+
+  /* ============ 扩散轨迹（随机游走） ============ */
+  function gauss() {
+    var u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  var diffPath = [];
+  function initDiff() {
+    diffPath = [[0, 0]];
+    var x = 0, y = 0;
+    var n = Math.round(DIFF_SMAX / DS);
+    for (var i = 0; i < n; i++) {
+      x += Math.sqrt(2 * D * DS) * gauss();
+      y += Math.sqrt(2 * D * DS) * gauss();
+      diffPath.push([x, y]);
+    }
+  }
+
+  /* ============ 渲染辅助 ============ */
+  function fit(cv, ctx) {
+    var dpr = 2;
+    var r = cv.getBoundingClientRect();
+    var w = Math.max(1, Math.round(r.width * dpr));
+    var h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { w: r.width, h: r.height };
+  }
+
+  function drawField(ctx, W, H, half, unitLabel) {
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "#eef0f4";
+    ctx.lineWidth = 1;
+    var cx = W / 2, cy = H / 2;
+    for (var i = -4; i <= 4; i++) {
+      var x = cx + i * (W / 10);
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, cy + i * (H / 10)); ctx.lineTo(W, cy + i * (H / 10)); ctx.stroke();
+    }
+    ctx.strokeStyle = "#cfd5de";
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
+    ctx.fillStyle = "#9aa4b2";
+    ctx.font = "11px system-ui,sans-serif";
+    ctx.fillText(unitLabel, 8, H - 8);
+
+    ctx.fillStyle = "#6b7280";
+    ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillText("0", cx + 5, cy - 5);
+  }
+
+  function drawPath(ctx, W, H, path, upto, color, scale) {
+    var cx = W / 2, cy = H / 2;
+    var n = Math.min(path.length, Math.ceil(upto));
+    if (n < 2) return;
+    ctx.beginPath();
+    for (var i = 0; i < n; i++) {
+      var X = cx + path[i][0] * scale;
+      var Y = cy - path[i][1] * scale;
+      if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    var last = path[n - 1];
+    var lx = cx + last[0] * scale, ly = cy - last[1] * scale;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(lx, ly, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  /* ============ 状态 ============ */
+  var s = 0, playing = true, speed = 1, lastTs = 0;
+  var BW = 1, BH = 1, DW = 1, DH = 1, MW = 1, MH = 1;
+
+  function resize() {
+    var a = fit(ballCv, bctx); BW = a.w; BH = a.h;
+    var b = fit(diffCv, dctx); DW = b.w; DH = b.h;
+    var c = fit(msdCv, mctx); MW = c.w; MH = c.h;
+  }
+  window.addEventListener("resize", resize);
+
+  /* ============ 主渲染 ============ */
+  function draw() {
+    // ---- 弹道 ----
+    bctx.clearRect(0, 0, BW, BH);
+    drawField(bctx, BW, BH, 1);
+    // 世界 [-1.5,1.5] → 画布
+    var bScale = Math.min(BW, BH) / 3.2;
+    drawPath(bctx, BW, BH, ballPath, Math.min(s, 1) / DS + 1, "#1d4ed8", bScale);
+    bctx.fillStyle = "#1d4ed8";
+    bctx.font = "13px system-ui,sans-serif";
+    bctx.fillText("s = " + Math.min(s, 1).toFixed(2) + "（弹道区 s < 1）", 10, 20);
+
+    // ---- 扩散 ----
+    dctx.clearRect(0, 0, DW, DH);
+    drawField(dctx, DW, DH, 6);
+    var dScale = Math.min(DW, DH) / 14;
+    drawPath(dctx, DW, DH, diffPath, s / DS + 1, "#dc2626", dScale);
+    dctx.fillStyle = "#dc2626";
+    dctx.font = "13px system-ui,sans-serif";
+    dctx.fillText("s = " + s.toFixed(2) + "（t/τp ≫ 1）", 10, 20);
+
+    // ---- MSD 双对数 ----
+    drawMSD(s);
+  }
+
+  /* ============ MSD ============ */
+  function drawMSD(sNow) {
+    var W = MW, H = MH;
+    mctx.clearRect(0, 0, W, H);
+    var L = 60, R = 20, T = 24, B = 40;
+    var pw = W - L - R, ph = H - T - B;
+
+    var xmin = 0.01, xmax = 20, ymin = 1e-4, ymax = 1e3;
+    var lx = function (x) { return (Math.log10(x) - Math.log10(xmin)) / (Math.log10(xmax) - Math.log10(xmin)); };
+    var ly = function (y) { return (Math.log10(y) - Math.log10(ymin)) / (Math.log10(ymax) - Math.log10(ymin)); };
+    var px = function (x) { return L + lx(x) * pw; };
+    var py = function (y) { return T + ph - ly(y) * ph; };
+
+    // 网格
+    mctx.strokeStyle = "#eef0f4";
+    mctx.lineWidth = 1;
+    for (var e = -2; e <= 3; e++) {
+      var xv = Math.pow(10, e);
+      mctx.beginPath(); mctx.moveTo(px(xv), T); mctx.lineTo(px(xv), T + ph); mctx.stroke();
+      mctx.fillStyle = "#9aa4b2";
+      mctx.font = "10px system-ui,sans-serif";
+      mctx.textAlign = "center";
+      mctx.fillText("1e" + e, px(xv), T + ph + 14);
+    }
+    for (var e2 = -4; e2 <= 3; e2 += 1) {
+      var yv = Math.pow(10, e2);
+      mctx.beginPath(); mctx.moveTo(L, py(yv)); mctx.lineTo(L + pw, py(yv)); mctx.stroke();
+      mctx.fillStyle = "#9aa4b2";
+      mctx.textAlign = "right";
+      mctx.fillText("1e" + e2, L - 6, py(yv) + 3);
+    }
+    mctx.strokeStyle = "#cfd5de";
+    mctx.beginPath(); mctx.moveTo(L, T); mctx.lineTo(L, T + ph); mctx.lineTo(L + pw, T + ph); mctx.stroke();
+
+    mctx.fillStyle = "#6b7280";
+    mctx.textAlign = "center";
+    mctx.fillText("s = t / τp", L + pw / 2, H - 8);
+    mctx.save();
+    mctx.translate(14, T + ph / 2);
+    mctx.rotate(-Math.PI / 2);
+    mctx.fillText("⟨x²⟩", 0, 0);
+    mctx.restore();
+
+    // 弹道：⟨x²⟩ = s²
+    mctx.strokeStyle = "rgba(29,78,216,.85)";
+    mctx.setLineDash([7, 5]);
+    mctx.lineWidth = 2;
+    mctx.beginPath();
+    for (var x1 = 0.01; x1 <= 20; x1 *= 1.05) {
+      var y1 = x1 * x1;
+      var X1 = px(x1), Y1 = py(Math.min(y1, ymax * 10));
+      if (x1 === 0.01) mctx.moveTo(X1, Y1); else mctx.lineTo(X1, Y1);
+    }
+    mctx.stroke();
+
+    // 扩散：⟨x²⟩ = 2s
+    mctx.strokeStyle = "rgba(220,38,38,.85)";
+    mctx.beginPath();
+    for (var x2 = 0.01; x2 <= 20; x2 *= 1.05) {
+      var y2 = 2 * x2;
+      var X2 = px(x2), Y2 = py(y2);
+      if (x2 === 0.01) mctx.moveTo(X2, Y2); else mctx.lineTo(X2, Y2);
+    }
+    mctx.stroke();
+    mctx.setLineDash([]);
+
+    // 完整解：2[s - (1 - e^-s)]
+    mctx.strokeStyle = "rgba(17,24,39,.9)";
+    mctx.lineWidth = 2.6;
+    mctx.beginPath();
+    var first = true;
+    for (var x3 = 0.01; x3 <= 20; x3 *= 1.03) {
+      var y3 = 2 * (x3 - (1 - Math.exp(-x3)));
+      var X3 = px(x3), Y3 = py(Math.min(y3, ymax * 10));
+      if (first) { mctx.moveTo(X3, Y3); first = false; } else mctx.lineTo(X3, Y3);
+    }
+    mctx.stroke();
+
+    // 当前点
+    var yNow = 2 * (sNow - (1 - Math.exp(-sNow)));
+    var Xn = px(Math.max(sNow, 0.01)), Yn = py(Math.min(yNow, ymax * 10));
+    mctx.fillStyle = "#f59e0b";
+    mctx.beginPath(); mctx.arc(Xn, Yn, 6, 0, Math.PI * 2); mctx.fill();
+    mctx.strokeStyle = "#fff"; mctx.lineWidth = 2; mctx.stroke();
+
+    // 图例
+    mctx.font = "12px system-ui,sans-serif";
+    mctx.textAlign = "left";
+    var lx0 = L + 12, ly0 = T + 16;
+    mctx.strokeStyle = "rgba(29,78,216,.85)"; mctx.setLineDash([7, 5]); mctx.lineWidth = 2;
+    mctx.beginPath(); mctx.moveTo(lx0, ly0); mctx.lineTo(lx0 + 26, ly0); mctx.stroke();
+    mctx.setLineDash([]); mctx.fillStyle = "#374151";
+    mctx.fillText("弹道 ∝ s²", lx0 + 32, ly0 + 4);
+    mctx.strokeStyle = "rgba(220,38,38,.85)";
+    mctx.beginPath(); mctx.moveTo(lx0, ly0 + 22); mctx.lineTo(lx0 + 26, ly0 + 22); mctx.stroke();
+    mctx.fillStyle = "#374151";
+    mctx.fillText("扩散 ∝ s", lx0 + 32, ly0 + 26);
+    mctx.strokeStyle = "rgba(17,24,39,.9)"; mctx.lineWidth = 2.6;
+    mctx.beginPath(); mctx.moveTo(lx0, ly0 + 44); mctx.lineTo(lx0 + 26, ly0 + 44); mctx.stroke();
+    mctx.fillStyle = "#374151";
+    mctx.fillText("完整 Langevin", lx0 + 32, ly0 + 48);
+  }
+
+  /* ============ 循环 ============ */
+  function loop(now) {
+    if (!lastTs) lastTs = now;
+    var dt = Math.min(now - lastTs, 60) / 1000;
+    lastTs = now;
+    if (playing) {
+      s += dt * 0.35 * speed;
+      if (s >= DIFF_SMAX) { s = DIFF_SMAX; playing = false; }
+    }
+    draw();
+    var msdNow = 2 * (s - (1 - Math.exp(-s))); document.getElementById("read").textContent = "s = t/τp = " + s.toFixed(2);
+    document.getElementById("read2").textContent = "MSD 理论 = " + msdNow.toFixed(2) + "（2[s−(1−e⁻ˢ)]）";
+    requestAnimationFrame(loop);
+  }
+
+  /* ============ 控制 ============ */
+  document.getElementById("play").addEventListener("click", function () {
+    playing = !playing;
+    this.textContent = playing ? "⏸ 暂停" : "▶ 播放";
+  });
+  document.getElementById("reset").addEventListener("click", function () {
+    s = 0; playing = true;
+    document.getElementById("play").textContent = "⏸ 暂停";
+    initBall(); initDiff();
+  });
+  document.getElementById("speed").addEventListener("click", function () {
+    speed = speed === 1 ? 2 : (speed === 2 ? 0.5 : 1);
+    this.textContent = speed + "×";
+  });
+
+  initBall();
+  initDiff();
+  resize();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

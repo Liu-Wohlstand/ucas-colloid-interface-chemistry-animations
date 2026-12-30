@@ -1,0 +1,418 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BET 层数判断孔径分布 · 演示</title>
+<style>
+  :root { --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 22px 18px 56px; background: #fbfbfa; color: var(--ink);
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; line-height: 1.7;
+  }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 1.45em; color: #0b3d91; margin: 0 0 .25em; }
+  .sub { color: var(--sub); font-size: .9em; margin: 0 0 16px; }
+  .stage { background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px;
+           box-shadow:0 1px 4px rgba(16,24,40,.06); }
+  canvas { display:block; width:100%; height:auto; }
+  .bar { display:flex; align-items:center; gap:14px; margin-top:14px;
+         background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 18px; }
+  .bar button { font:inherit; font-size:.92em; padding:.42em 1em; cursor:pointer;
+                border:1px solid #c3cad6; border-radius:8px; background:#fff; color:#10336e; }
+  .bar button:hover { background:#eaeff8; }
+  .bar input[type=range] { flex:1; accent-color:#dc2626; cursor:pointer; }
+  .info { display:flex; flex-wrap:wrap; gap:10px 30px; margin-top:12px; padding:12px 18px;
+          background:#fff; border:1px solid var(--line); border-radius:12px; font-size:.94em; }
+  .info b { color:#0b3d91; font-variant-numeric:tabular-nums; }
+  .expo { margin-top:12px; padding:12px 18px; border-radius:12px;
+          background:#fff8e6; border-left:4px solid #e0a800; min-height:3.2em; }
+  .expo b { color:#b42318; }
+</style>
+</head>
+<body>
+<main>
+  <h1>用 BET 层数判断孔径分布（假想数据）</h1>
+  <p class="sub">黑色散点 + 粗线是“实验等温线”，彩色线是固定层数 n 的三参数 BET 理论曲线。
+    游标扫过时，看实验曲线<b>落在哪条理论线上</b>——那就是当前压力下正在被填充的孔。</p>
+
+  <div class="stage">
+    <canvas id="cv" width="1960" height="1120"></canvas>
+  </div>
+
+  <div class="bar">
+    <button id="play">⏸ 暂停</button>
+    <input type="range" id="xs" min="0" max="1000" value="0">
+    <span style="color:#6b7280;font-size:.85em;">拖动扫描</span>
+  </div>
+
+  <div class="info">
+    <div>相对压力 x = <b id="ix">0.000</b></div>
+    <div>实验值 V/Vm = <b id="iv">0.00</b></div>
+    <div>最接近的曲线：<b id="in">—</b></div>
+    <div>偏差：<b id="id">—</b></div>
+  </div>
+
+  <div class="expo" id="expo">游标扫过曲线，这里会显示当前压力段对应的孔隙信息。</div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  const DPR = 2, W = 980, H = 560;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  const PAD = { l: 84, r: 150, t: 52, b: 74 };
+  const PW = W - PAD.l - PAD.r;
+  const PH = H - PAD.t - PAD.b;
+  const XMAX = 0.90, YMAX = 10.0;
+
+  const COL = {
+    axis: "#374151", grid: "#e6e9ef", ink: "#1f2328", sub: "#6b7280",
+    two: "#94a3b8", n5: "#1d4ed8", n6: "#15803d", n7: "#c2410c",
+    exp: "#111827", cursor: "#dc2626"
+  };
+
+  const C = 100;                     // 假想体系的 c（II 型，B 点清晰）
+
+  // ---------- 公式 ----------
+  function bet2(x) {                 // 二常数：无限层
+    if (x >= 0.999999) return Infinity;
+    return C * x / ((1 - x) * (1 - x + C * x));
+  }
+  function bet3(x, n) {              // 三常数：最多 n 层
+    if (x >= 0.999999) return C * n * (n + 1) / 2 / (1 + C * n);
+    const xn = Math.pow(x, n);
+    const num = C * x * (1 - (n + 1) * xn + n * xn * x);
+    const den = (1 - x) * (1 + (C - 1) * x - C * xn * x);
+    return num / den;
+  }
+
+  // ---------- 假想“实验曲线”：分段由不同孔径主导 ----------
+  const s = (x, x0, w) => 1 / (1 + Math.exp(-(x - x0) / w));
+  function weights(x) {
+    const w = 0.012;
+    const b = s(x, 0.58, w);
+    const c2 = s(x, 0.66, w);
+    const d = s(x, 0.75, w);
+    return {
+      n5: 1 - b,
+      n6: b - c2,
+      n7: c2 - d,
+      n12: d
+    };
+  }
+  function vExp(x) {
+    const w = weights(x);
+    return w.n5 * bet3(x, 5) + w.n6 * bet3(x, 6) + w.n7 * bet3(x, 7) + w.n12 * bet3(x, 12);
+  }
+  // 伪随机（固定种子，刷新不变）
+  const rnd = i => { const t = Math.sin(i * 12.9898) * 43758.5453; return t - Math.floor(t); };
+  const noise = i => (rnd(i) - 0.5) * 0.008;
+
+  // ---------- 坐标 ----------
+  const px = x => PAD.l + (x / XMAX) * PW;
+  const py = y => PAD.t + PH - (y / YMAX) * PH;
+
+  // ---------- 数据 ----------
+  const N = 181;
+  const DATA = [];
+  for (let i = 0; i < N; i++) {
+    const x = (i / (N - 1)) * 0.895;
+    DATA.push({ x, y: vExp(x) * (1 + noise(i)) });
+  }
+
+  // ---------- 静态层 ----------
+  const stat = document.createElement("canvas");
+  stat.width = W * DPR; stat.height = H * DPR;
+  const sctx = stat.getContext("2d");
+  sctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  function drawStatic() {
+    sctx.clearRect(0, 0, W, H);
+    sctx.fillStyle = "#fff"; sctx.fillRect(0, 0, W, H);
+
+    drawBands(sctx);
+    drawGrid(sctx);
+    drawAxes(sctx);
+
+    sctx.save();
+    sctx.beginPath();
+    sctx.rect(PAD.l, PAD.t, PW, PH);
+    sctx.clip();
+
+    curve(sctx, x => bet2(x), COL.two, [7, 5], 2.0);
+    curve(sctx, x => bet3(x, 5), COL.n5, null, 2.4);
+    curve(sctx, x => bet3(x, 6), COL.n6, null, 2.4);
+    curve(sctx, x => bet3(x, 7), COL.n7, null, 2.4);
+
+    drawExp(sctx);
+    sctx.restore();
+
+    drawLegend(sctx);
+  }
+
+  function drawBands(g) {
+    const bands = [
+      [0.00, 0.36, "rgba(148,163,184,.07)", ""],
+      [0.36, 0.58, "rgba(29,78,216,.07)", "n = 5\n小孔"],
+      [0.58, 0.66, "rgba(21,128,61,.09)", "n = 6\n中孔"],
+      [0.66, 0.75, "rgba(194,65,12,.09)", "n = 7\n较大孔"],
+      [0.75, XMAX, "rgba(120,113,108,.07)", "偏离\n更大孔"]
+    ];
+    for (const [a, b, col, lab] of bands) {
+      g.fillStyle = col;
+      g.fillRect(px(a), PAD.t, px(b) - px(a), PH);
+    }
+    g.font = "12px 'Microsoft YaHei', sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "top";
+    g.fillStyle = COL.sub;
+    const labels = [
+      [0.18, "三段重合\n（单层）"],
+      [0.47, "与 n=5 重合"],
+      [0.62, "n=6"],
+      [0.69, "n=7"],
+      [0.81, "偏离所有曲线"]
+    ];
+    for (const [x, t] of labels) {
+      const lines = t.split("\n");
+      lines.forEach((ln, i) => g.fillText(ln, px(x), PAD.t + 8 + i * 15));
+    }
+  }
+
+  function drawGrid(g) {
+    g.strokeStyle = COL.grid; g.lineWidth = 1;
+    for (let i = 0; i <= 9; i++) {
+      const x = i / 10 * XMAX / 0.9;
+      g.beginPath(); g.moveTo(px(x), PAD.t); g.lineTo(px(x), PAD.t + PH); g.stroke();
+    }
+    for (let v = 0; v <= YMAX; v += 2) {
+      g.beginPath(); g.moveTo(PAD.l, py(v)); g.lineTo(PAD.l + PW, py(v)); g.stroke();
+    }
+  }
+
+  function drawAxes(g) {
+    g.strokeStyle = COL.axis; g.fillStyle = COL.axis; g.lineWidth = 1.6;
+    g.font = "14px 'Microsoft YaHei', sans-serif";
+
+    g.beginPath();
+    g.moveTo(PAD.l, PAD.t + PH); g.lineTo(PAD.l + PW + 10, PAD.t + PH); g.stroke();
+    g.beginPath();
+    g.moveTo(PAD.l, PAD.t + PH); g.lineTo(PAD.l, PAD.t - 10); g.stroke();
+
+    g.beginPath();
+    g.moveTo(PAD.l + PW + 16, PAD.t + PH - 5);
+    g.lineTo(PAD.l + PW + 4, PAD.t + PH);
+    g.lineTo(PAD.l + PW + 16, PAD.t + PH + 5); g.fill();
+    g.beginPath();
+    g.moveTo(PAD.l - 5, PAD.t - 16);
+    g.lineTo(PAD.l, PAD.t - 4);
+    g.lineTo(PAD.l + 5, PAD.t - 16); g.fill();
+
+    g.textAlign = "center"; g.textBaseline = "top";
+    for (let i = 0; i <= 9; i++) {
+      const x = i / 10 * XMAX / 0.9;
+      const X = px(x);
+      g.beginPath(); g.moveTo(X, PAD.t + PH); g.lineTo(X, PAD.t + PH + 6); g.stroke();
+      g.fillText(x.toFixed(1), X, PAD.t + PH + 12);
+    }
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (let v = 0; v <= YMAX; v += 2) {
+      g.beginPath(); g.moveTo(PAD.l - 6, py(v)); g.lineTo(PAD.l, py(v)); g.stroke();
+      g.fillText(String(v), PAD.l - 12, py(v));
+    }
+
+    g.textAlign = "center"; g.textBaseline = "top";
+    g.font = "15px 'Microsoft YaHei', sans-serif";
+    g.fillText("相对压力  x = p / p*", PAD.l + PW / 2, PAD.t + PH + 42);
+    g.save();
+    g.translate(26, PAD.t + PH / 2);
+    g.rotate(-Math.PI / 2);
+    g.textAlign = "center"; g.textBaseline = "bottom";
+    g.fillText("吸附量  V / Vm", 0, 0);
+    g.restore();
+  }
+
+  function curve(g, fn, color, dash, width) {
+    g.save();
+    g.strokeStyle = color; g.lineWidth = width;
+    g.lineJoin = "round"; g.lineCap = "round";
+    if (dash) g.setLineDash(dash);
+    g.beginPath();
+    const M = 900;
+    for (let i = 0; i <= M; i++) {
+      const x = (i / M) * XMAX;
+      let y = fn(x);
+      if (!isFinite(y)) y = YMAX * 2;
+      y = Math.min(y, YMAX * 2);
+      const X = px(x), Y = py(y);
+      if (i === 0) g.moveTo(X, Y); else g.lineTo(X, Y);
+    }
+    g.stroke();
+    g.restore();
+  }
+
+  function drawExp(g) {
+    g.save();
+    g.strokeStyle = COL.exp; g.lineWidth = 3.2; g.lineJoin = "round";
+    g.beginPath();
+    DATA.forEach((d, i) => {
+      const X = px(d.x), Y = py(Math.min(d.y, YMAX * 2));
+      if (i === 0) g.moveTo(X, Y); else g.lineTo(X, Y);
+    });
+    g.stroke();
+
+    g.fillStyle = "#fff"; g.strokeStyle = COL.exp; g.lineWidth = 1.4;
+    DATA.forEach(d => {
+      const X = px(d.x), Y = py(Math.min(d.y, YMAX * 2));
+      g.beginPath(); g.arc(X, Y, 2.6, 0, Math.PI * 2); g.fill(); g.stroke();
+    });
+    g.restore();
+  }
+
+  function drawLegend(g) {
+    const bx = PAD.l + PW + 18, by = PAD.t + 14;
+    g.font = "12.5px 'Microsoft YaHei', sans-serif";
+    g.textAlign = "left"; g.textBaseline = "middle";
+
+    const items = [
+      [COL.exp, "实验数据", null, 3.2],
+      [COL.two, "二常数", [6, 4], 2.0],
+      [COL.n5, "n = 5", null, 2.4],
+      [COL.n6, "n = 6", null, 2.4],
+      [COL.n7, "n = 7", null, 2.4]
+    ];
+    items.forEach(([col, lab, dash, w], i) => {
+      const y = by + i * 24;
+      g.save();
+      g.strokeStyle = col; g.lineWidth = w;
+      if (dash) g.setLineDash(dash);
+      g.beginPath(); g.moveTo(bx, y); g.lineTo(bx + 26, y); g.stroke();
+      g.restore();
+      g.fillStyle = COL.ink;
+      g.fillText(lab, bx + 34, y);
+    });
+
+    g.fillStyle = COL.sub;
+    g.font = "11.5px 'Microsoft YaHei', sans-serif";
+    g.fillText("c = 100, Vm = 1", bx, by + items.length * 24 + 10);
+    g.fillText("（假想数据）", bx, by + items.length * 24 + 28);
+  }
+
+  drawStatic();
+
+  // ---------- 动态层 ----------
+  let xcur = 0, playing = true;
+  let last = performance.now();
+
+  function nearest(x) {
+    const v = vExp(x);
+    const cands = [
+      { n: 5, v: bet3(x, 5) },
+      { n: 6, v: bet3(x, 6) },
+      { n: 7, v: bet3(x, 7) },
+      { n: 12, v: bet3(x, 12) },
+      { n: "∞", v: bet2(x) }
+    ];
+    let best = cands[0];
+    for (const c of cands) {
+      if (Math.abs(c.v - v) < Math.abs(best.v - v)) best = c;
+    }
+    const dev = Math.abs(best.v - v) / Math.max(v, 1e-9) * 100;
+    return { v, best, dev };
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(stat, 0, 0, W, H);
+
+    const { v, best, dev } = nearest(xcur);
+
+    // 游标
+    ctx.save();
+    ctx.strokeStyle = COL.cursor;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(px(xcur), PAD.t);
+    ctx.lineTo(px(xcur), PAD.t + PH);
+    ctx.stroke();
+    ctx.restore();
+
+    // 游标与实验曲线交点
+    const X = px(xcur), Y = py(Math.min(v, YMAX));
+    ctx.fillStyle = COL.cursor;
+    ctx.beginPath(); ctx.arc(X, Y, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+
+    // 读数
+    document.getElementById("ix").textContent = xcur.toFixed(3);
+    document.getElementById("iv").textContent = v.toFixed(2);
+
+    let name, ok;
+    if (xcur < 0.36) {
+      name = "n = 5 / 6 / 7 重合";
+      ok = true;
+    } else if (dev < 1.5) {
+      name = best.n === "∞" ? "二常数（n → ∞）" : "n = " + best.n;
+      ok = true;
+    } else {
+      name = "无（偏离）";
+      ok = false;
+    }
+    document.getElementById("in").textContent = name;
+    document.getElementById("id").textContent = dev.toFixed(1) + "%";
+
+    // 说明文字
+    const ex = document.getElementById("expo");
+    if (xcur < 0.36) {
+      ex.innerHTML = "<b>x < 0.36</b>：只填第一层，覆盖度与孔的大小无关——所以三条三常数曲线和二常数曲线在这里<b>完全重合</b>，分不出孔径。";
+    } else if (xcur < 0.58) {
+      ex.innerHTML = "<b>0.36 < x < 0.58</b>：实验值与 <b>n = 5</b> 的曲线重合 ⇒ 这一段在填<b>小孔</b>（孔壁最多容 5 层）。";
+    } else if (xcur < 0.66) {
+      ex.innerHTML = "<b>0.58 < x < 0.66</b>：与 <b>n = 6</b> 重合 ⇒ 小孔已填满，开始填<b>中孔</b>（6 层）。";
+    } else if (xcur < 0.75) {
+      ex.innerHTML = "<b>0.66 < x < 0.75</b>：与 <b>n = 7</b> 重合 ⇒ 继续填<b>更大的孔</b>（7 层）。";
+    } else {
+      ex.innerHTML = "<b>x > 0.75</b>：偏离 n = 5/6/7 的曲线 ⇒ 还有<b>更大的孔</b>在填（层数更多），或已进入毛细凝聚。";
+    }
+  }
+
+  function loop(now) {
+    const dt = Math.min(now - last, 60) / 1000;
+    last = now;
+    if (playing) {
+      xcur += dt * 0.11;
+      if (xcur > XMAX - 0.05) xcur = 0;
+      document.getElementById("xs").value = String(Math.round(xcur / XMAX * 1000));
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- 交互 ----------
+  const btn = document.getElementById("play");
+  const xs = document.getElementById("xs");
+
+  btn.addEventListener("click", () => {
+    playing = !playing;
+    btn.textContent = playing ? "⏸ 暂停" : "▶ 播放";
+  });
+
+  xs.addEventListener("input", () => {
+    playing = false;
+    btn.textContent = "▶ 播放";
+    xcur = (+xs.value / 1000) * XMAX;
+    draw();
+  });
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

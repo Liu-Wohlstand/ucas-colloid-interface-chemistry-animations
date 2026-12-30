@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BET 等温线交互演示</title>
+<style>
+  :root { --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 18px 60px;
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    background: #fbfbfa; color: var(--ink); line-height: 1.7;
+  }
+  main { max-width: 1020px; margin: 0 auto; }
+  h1 { font-size: 1.5em; color: #0b3d91; margin: 0 0 .2em; }
+  .sub { color: var(--sub); font-size: .92em; margin: 0 0 18px; }
+  .stage {
+    background: #fff; border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px; box-shadow: 0 1px 4px rgba(16,24,40,.06);
+  }
+  canvas { display: block; width: 100%; height: auto; }
+  .panel {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px;
+    margin-top: 18px; background: #fff; border: 1px solid var(--line);
+    border-radius: 12px; padding: 16px 20px;
+    box-shadow: 0 1px 4px rgba(16,24,40,.06);
+  }
+  @media (max-width: 720px) { .panel { grid-template-columns: 1fr; } }
+  .ctrl label { display: flex; justify-content: space-between; font-weight: 700;
+                font-size: .95em; margin-bottom: 6px; }
+  .ctrl label span { color: #b42318; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: #1d4ed8; cursor: pointer; }
+  .hint { font-size: .8em; color: var(--sub); margin-top: 4px; }
+  .presets { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; }
+  .presets button {
+    font: inherit; font-size: .9em; padding: .38em .9em; cursor: pointer;
+    border: 1px solid #c3cad6; border-radius: 8px; background: #fff; color: #10336e;
+  }
+  .presets button:hover { background: #eaeff8; }
+  .readout { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 26px;
+             font-size: .92em; color: #374151; border-top: 1px dashed var(--line);
+             padding-top: 12px; }
+  .readout b { color: #0b3d91; font-variant-numeric: tabular-nums; }
+  .tag { display: inline-block; padding: .05em .5em; border-radius: 6px;
+         background: #eaeff8; color: #10336e; font-weight: 700; }
+  .note { margin-top: 16px; font-size: .88em; color: var(--sub); }
+  .note code { background: #eef1f6; padding: .05em .35em; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>BET 等温线：双参数 vs 三参数</h1>
+  <p class="sub">拖动滑块，曲线会平滑过渡。蓝色虚线是无限层（双参数），红色实线是最多 n 层（三参数）。</p>
+
+  <div class="stage">
+    <canvas id="cv" width="1960" height="1120"></canvas>
+  </div>
+
+  <div class="panel">
+    <div class="ctrl">
+      <label>BET 常数 c <span id="cval">14.0</span></label>
+      <input type="range" id="cs" min="0" max="1000" value="650" step="1">
+      <div class="hint">对数刻度 0.1 – 200；c ≈ exp[(Q₁ − Q_L)/RT]，决定第一层比液化强多少</div>
+    </div>
+
+    <div class="ctrl">
+      <label>最大层数 n <span id="nval">5</span></label>
+      <input type="range" id="ns" min="1" max="25" value="5" step="1">
+      <div class="hint">三参数：孔壁最多叠 n 层；n → ∞ 就回到双参数</div>
+    </div>
+
+    <div class="presets">
+      <button data-c="200" data-n="10">II 型（c = 200）</button>
+      <button data-c="1"   data-n="10">临界（c = 1）</button>
+      <button data-c="0.2" data-n="10">III 型（c = 0.2）</button>
+      <button data-c="30"  data-n="1">单层（n = 1）</button>
+      <button data-c="30"  data-n="25">大孔（n = 25）</button>
+    </div>
+
+    <div class="readout">
+      <div>c = <b id="rc">14.0</b></div>
+      <div>n = <b id="rn">5</b></div>
+      <div>Q₁ − Q_L ≈ <b id="rq">6.5</b> kJ/mol</div>
+      <div>类型：<span class="tag" id="rt">II 型</span></div>
+    </div>
+  </div>
+
+  <p class="note">
+    双参数：<code>V/Vm = cx / [(1−x)(1−x+cx)]</code>　三参数：
+    <code>V/Vm = cx[1−(n+1)xⁿ+nxⁿ⁺¹] / {(1−x)[1+(c−1)x−cxⁿ⁺¹]}</code>　其中 <code>x = p/p*</code>。
+    注意双参数在 <code>x→1</code> 时发散（凝结），三参数则趋于有限平台 <code>≈(n+1)/2</code>。
+  </p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  const DPR = 2;
+  const W = 980, H = 560;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  // 绘图区
+  const PAD = { l: 84, r: 44, t: 52, b: 74 };
+  const PW = W - PAD.l - PAD.r;
+  const PH = H - PAD.t - PAD.b;
+  const XMAX = 1.0, YMAX = 10.0;
+
+  const COL = {
+    bg: "#fff", axis: "#374151", grid: "#e6e9ef",
+    two: "#1d4ed8", three: "#dc2626", single: "#9ca3af", ink: "#1f2328", sub: "#6b7280"
+  };
+
+  // ---------- 公式 ----------
+  function f2(x, c) {                       // 双参数（无限层）
+    if (x >= 0.999999) return Infinity;
+    return c * x / ((1 - x) * (1 - x + c * x));
+  }
+
+  function f3(x, c, n) {                    // 三参数（最多 n 层）
+    if (x >= 0.999999) {
+      return c * n * (n + 1) / 2 / (1 + c * n);   // x→1 的极限
+    }
+    const xn = Math.pow(x, n);
+    const num = c * x * (1 - (n + 1) * xn + n * xn * x);
+    const den = (1 - x) * (1 + (c - 1) * x - c * xn * x);
+    return num / den;
+  }
+
+  // ---------- 坐标映射 ----------
+  const px = x => PAD.l + (x / XMAX) * PW;
+  const py = y => PAD.t + PH - (y / YMAX) * PH;
+
+  // ---------- 状态 ----------
+  const state = {
+    cT: 14.0, cC: 14.0,
+    nT: 5, nC: 5,
+    raf: null
+  };
+
+  const cFromSlider = v => 0.1 * Math.pow(2000, v / 1000);   // 0 → 0.1, 1000 → 200
+  const sliderFromC = c => Math.log(c / 0.1) / Math.log(2000) * 1000;
+
+  // ---------- 绘制 ----------
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = COL.bg;
+    ctx.fillRect(0, 0, W, H);
+
+    drawGrid();
+    drawAxes();
+    drawSingleLine();
+
+    // 裁剪到绘图区，曲线冲出顶部时被切掉
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(PAD.l, PAD.t, PW, PH);
+    ctx.clip();
+
+    drawCurve(x => f2(x, state.cC), COL.two, [7, 5], 2.2);
+    drawCurve(x => f3(x, state.cC, state.nC), COL.three, null, 2.8);
+
+    ctx.restore();
+
+    drawLegend();
+    updateReadout();
+  }
+
+  function drawGrid() {
+    ctx.strokeStyle = COL.grid;
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 5; i++) {
+      const x = i / 5;
+      ctx.beginPath(); ctx.moveTo(px(x), PAD.t); ctx.lineTo(px(x), PAD.t + PH); ctx.stroke();
+    }
+    for (let v = 0; v <= YMAX; v += 2) {
+      ctx.beginPath(); ctx.moveTo(PAD.l, py(v)); ctx.lineTo(PAD.l + PW, py(v)); ctx.stroke();
+    }
+  }
+
+  function drawAxes() {
+    ctx.strokeStyle = COL.axis;
+    ctx.fillStyle = COL.axis;
+    ctx.lineWidth = 1.6;
+    ctx.font = "14px 'Microsoft YaHei', sans-serif";
+
+    // x 轴
+    ctx.beginPath();
+    ctx.moveTo(PAD.l, PAD.t + PH); ctx.lineTo(PAD.l + PW + 10, PAD.t + PH);
+    ctx.stroke();
+    // y 轴
+    ctx.beginPath();
+    ctx.moveTo(PAD.l, PAD.t + PH); ctx.lineTo(PAD.l, PAD.t - 10);
+    ctx.stroke();
+
+    // 箭头
+    ctx.beginPath();
+    ctx.moveTo(PAD.l + PW + 16, PAD.t + PH - 5);
+    ctx.lineTo(PAD.l + PW + 4, PAD.t + PH);
+    ctx.lineTo(PAD.l + PW + 16, PAD.t + PH + 5);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(PAD.l - 5, PAD.t - 16);
+    ctx.lineTo(PAD.l, PAD.t - 4);
+    ctx.lineTo(PAD.l + 5, PAD.t - 16);
+    ctx.fill();
+
+    // 刻度
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    for (let i = 0; i <= 5; i++) {
+      const x = i / 5;
+      ctx.beginPath(); ctx.moveTo(px(x), PAD.t + PH); ctx.lineTo(px(x), PAD.t + PH + 6); ctx.stroke();
+      ctx.fillText(x.toFixed(1), px(x), PAD.t + PH + 12);
+    }
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let v = 0; v <= YMAX; v += 2) {
+      ctx.beginPath(); ctx.moveTo(PAD.l - 6, py(v)); ctx.lineTo(PAD.l, py(v)); ctx.stroke();
+      ctx.fillText(String(v), PAD.l - 12, py(v));
+    }
+
+    // 轴标题
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.font = "15px 'Microsoft YaHei', sans-serif";
+    ctx.fillText("相对压力  x = p / p*", PAD.l + PW / 2, PAD.t + PH + 42);
+    ctx.save();
+    ctx.translate(26, PAD.t + PH / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    ctx.fillText("吸附量  V / Vm", 0, 0);
+    ctx.restore();
+  }
+
+  function drawSingleLine() {
+    ctx.save();
+    ctx.strokeStyle = COL.single;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(PAD.l, py(1)); ctx.lineTo(PAD.l + PW, py(1));
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = COL.sub;
+    ctx.font = "12px 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.fillText("V / Vm = 1（单层）", PAD.l + 8, py(1) - 4);
+  }
+
+  function drawCurve(fn, color, dash, width) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    if (dash) ctx.setLineDash(dash);
+
+    ctx.beginPath();
+    let started = false;
+    const N = 900;
+    for (let i = 0; i <= N; i++) {
+      const x = (i / N) * 0.995;
+      let y = fn(x);
+      if (!isFinite(y)) y = YMAX * 3;
+      y = Math.min(y, YMAX * 3);
+      const X = px(x), Y = py(y);
+      if (!started) { ctx.moveTo(X, Y); started = true; }
+      else ctx.lineTo(X, Y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawLegend() {
+    const bx = PAD.l + PW - 250, by = PAD.t + 22;
+    ctx.font = "13px 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+
+    ctx.save();
+    ctx.strokeStyle = COL.two; ctx.lineWidth = 2.2; ctx.setLineDash([7, 5]);
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 34, by); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = COL.ink;
+    ctx.fillText("双参数（n → ∞）", bx + 42, by);
+
+    ctx.save();
+    ctx.strokeStyle = COL.three; ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.moveTo(bx, by + 24); ctx.lineTo(bx + 34, by + 24); ctx.stroke();
+    ctx.restore();
+    ctx.fillText("三参数（n 层）", bx + 42, by + 24);
+  }
+
+  function updateReadout() {
+    const c = state.cC;
+    const n = state.nC;
+    const dq = 8.314e-3 * 298 * Math.log(c);   // kJ/mol
+
+    document.getElementById("cval").textContent = c.toFixed(c < 1 ? 2 : 1);
+    document.getElementById("nval").textContent = n.toFixed(1);
+    document.getElementById("rc").textContent = c.toFixed(c < 1 ? 2 : 1);
+    document.getElementById("rn").textContent = n.toFixed(1);
+    document.getElementById("rq").textContent = (dq >= 0 ? "+" : "") + dq.toFixed(1);
+
+    let t;
+    if (n <= 1.35) t = "I 型（Langmuir）";
+    else if (c >= 5) t = "II 型";
+    else if (c <= 0.5) t = "III 型";
+    else t = "过渡";
+    document.getElementById("rt").textContent = t;
+  }
+
+  // ---------- 动画 ----------
+  function tick() {
+    const dc = state.cT - state.cC;
+    const dn = state.nT - state.nC;
+    if (Math.abs(dc) < Math.abs(state.cT) * 0.002 + 0.002 && Math.abs(dn) < 0.02) {
+      state.cC = state.cT;
+      state.nC = state.nT;
+      state.raf = null;
+      draw();
+      return;
+    }
+    state.cC += dc * 0.22;
+    state.nC += dn * 0.22;
+    draw();
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  function kick() {
+    if (state.raf === null) state.raf = requestAnimationFrame(tick);
+  }
+
+  // ---------- 事件 ----------
+  const cs = document.getElementById("cs");
+  const ns = document.getElementById("ns");
+
+  cs.addEventListener("input", () => {
+    state.cT = cFromSlider(+cs.value);
+    kick();
+  });
+  ns.addEventListener("input", () => {
+    state.nT = +ns.value;
+    kick();
+  });
+
+  document.querySelectorAll(".presets button").forEach(b => {
+    b.addEventListener("click", () => {
+      const c = +b.dataset.c, n = +b.dataset.n;
+      state.cT = c; state.nT = n;
+      cs.value = String(Math.round(sliderFromC(c)));
+      ns.value = String(n);
+      kick();
+    });
+  });
+
+  // 初始化
+  cs.value = String(Math.round(sliderFromC(state.cT)));
+  ns.value = String(state.nT);
+  draw();
+})();
+</script>
+</body>
+</html>

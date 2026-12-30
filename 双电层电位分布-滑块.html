@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>扩散双电层电位分布 φ(x) · 滑块演示</title>
+<style>
+  :root{ --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee; }
+  *{box-sizing:border-box}
+  body{ margin:0; padding:18px 20px 40px; background:#fbfbfa; color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif; }
+  main{ max-width:1080px; margin:0 auto; }
+  h1{ font-size:1.32em; color:#0b3d91; margin:0 0 .15em; }
+  .sub{ color:var(--sub); font-size:.88em; margin:0 0 14px; }
+  .stage{ background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  canvas{ display:block; width:100%; height:auto; }
+  .ctrl{ margin-top:12px; background:#fff; border:1px solid var(--line); border-radius:12px;
+    padding:12px 18px; display:grid; grid-template-columns:1fr 1fr; gap:10px 28px; }
+  @media (max-width:760px){ .ctrl{ grid-template-columns:1fr; } }
+  .row{ display:flex; align-items:center; gap:10px; }
+  .row label{ font-size:.86em; color:#374151; min-width:150px; }
+  .row input[type=range]{ flex:1; accent-color:#1d4ed8; cursor:pointer; }
+  .row .val{ font-size:.85em; color:#b42318; min-width:100px; text-align:right;
+    font-variant-numeric:tabular-nums; }
+  .read{ margin-top:12px; padding:10px 16px; border-radius:12px; background:#fff8e6;
+    border-left:4px solid #e0a800; font-size:.92em; line-height:1.7; }
+  .read b{ color:#b42318; }
+</style>
+</head>
+<body>
+<main>
+  <h1>扩散双电层电位分布 φ(x)</h1>
+  <p class="sub">
+    <i>tanh</i>(<i>ze</i>φ/4<i>kT</i>) = <i>tanh</i>(<i>ze</i>φ<sub>0</sub>/4<i>kT</i>) · e<sup>−<i>κx</i></sup>　，　
+    <i>κ</i> = √(2<i>N<sub>A</sub></i><i>e</i><sup>2</sup><i>z</i><sup>2</sup><i>c</i> / <i>εkT</i>)　
+    拖动滑块看各参数如何改变衰减快慢与起点。
+  </p>
+
+  <div class="stage">
+    <canvas id="cv" width="1900" height="820"></canvas>
+  </div>
+
+  <div class="ctrl">
+    <div class="row"><label>表面电位 φ₀</label>
+      <input type="range" id="phi0" min="5" max="150" step="1" value="60">
+      <span class="val" id="phi0v">60 mV</span></div>
+    <div class="row"><label>电解质浓度 c</label>
+      <input type="range" id="c" min="0" max="1000" step="1" value="300">
+      <span class="val" id="cv2">0.010 M</span></div>
+    <div class="row"><label>离子价数 z</label>
+      <input type="range" id="z" min="1" max="3" step="1" value="1">
+      <span class="val" id="zv">1</span></div>
+    <div class="row"><label>介电常数 εr</label>
+      <input type="range" id="er" min="30" max="80" step="1" value="78">
+      <span class="val" id="erv">78</span></div>
+    <div class="row"><label>温度 T</label>
+      <input type="range" id="T" min="273" max="353" step="1" value="298">
+      <span class="val" id="Tv">298 K</span></div>
+    <div class="row" style="color:#6b7280;font-size:.82em;align-items:flex-start;">
+      <span>灰色虚线 = 低电位近似 φ₀e<sup>−κx</sup>；蓝色实线 = 完整 tanh 解</span></div>
+  </div>
+
+  <div class="read" id="read"></div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var cv = document.getElementById("cv");
+  var ctx = cv.getContext("2d");
+
+  // 常数（SI）
+  var E_CHARGE = 1.602176634e-19;
+  var K_B = 1.380649e-23;
+  var N_A = 6.02214076e23;
+  var EPS0 = 8.8541878128e-12;
+
+  // 参数
+  var P = { phi0: 0.060, c: 0.01, z: 1, er: 78, T: 298 };
+
+  // 滑块 → 参数
+  function readSliders() {
+    P.phi0 = (+document.getElementById("phi0").value) / 1000;   // V
+    // 浓度：对数刻度 5e-4 ~ 0.2 M
+    var t = (+document.getElementById("c").value) / 1000;
+    P.c = 5e-4 * Math.pow(0.2 / 5e-4, t);
+    P.z = +document.getElementById("z").value;
+    P.er = +document.getElementById("er").value;
+    P.T = +document.getElementById("T").value;
+  }
+
+  // Debye 参数 κ (1/m)
+  function kappa() {
+    var eps = P.er * EPS0;
+    // c mol/L → mol/m³ : ×1000
+    var n0 = P.c * 1000 * N_A;      // 数密度 m⁻³
+    return Math.sqrt(2 * n0 * P.z * P.z * E_CHARGE * E_CHARGE / (eps * K_B * P.T));
+  }
+
+  // 完整 tanh 解 φ(x)，返回 V
+  function phi(x, kap) {
+    var kT = K_B * P.T;
+    var ze = P.z * E_CHARGE;
+    var u0 = ze * P.phi0 / (4 * kT);
+    var arg = Math.tanh(u0) * Math.exp(-kap * x);
+    if (arg > 0.999999) arg = 0.999999;
+    if (arg < -0.999999) arg = -0.999999;
+    return (4 * kT / ze) * Math.atanh(arg);
+  }
+
+  // 绘图
+  var W = 950, H = 410;   // CSS 像素
+  var L = 74, R = 24, T = 34, B = 54;
+  var PW = W - L - R, PH = H - T - B;
+  var XMAX = 50;           // nm
+
+  function px(x) { return L + (x / XMAX) * PW; }
+  function py(v) { return T + PH - (v / YMAX) * PH; }
+  var YMAX = 160;          // mV
+
+  function draw() {
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+
+    var kap = kappa();                       // 1/m
+    var kapNm = kap * 1e-9;                  // 1/nm
+    var lam = 1 / kapNm;                     // nm
+
+    // 网格
+    ctx.strokeStyle = "#eef0f4"; ctx.lineWidth = 1;
+    for (var gx = 0; gx <= XMAX; gx += 10) {
+      ctx.beginPath(); ctx.moveTo(px(gx), T); ctx.lineTo(px(gx), T + PH); ctx.stroke();
+    }
+    for (var gy = 0; gy <= YMAX; gy += 20) {
+      ctx.beginPath(); ctx.moveTo(L, py(gy)); ctx.lineTo(L + PW, py(gy)); ctx.stroke();
+    }
+    // 轴
+    ctx.strokeStyle = "#9aa4b2"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(L, T + PH); ctx.lineTo(L + PW, T + PH); ctx.stroke();
+
+    ctx.fillStyle = "#6b7280"; ctx.font = "12px system-ui,sans-serif";
+    ctx.textAlign = "center";
+    for (var gx2 = 0; gx2 <= XMAX; gx2 += 10) ctx.fillText(gx2, px(gx2), T + PH + 18);
+    ctx.fillText("距离 x / nm", L + PW / 2, T + PH + 40);
+    ctx.textAlign = "right";
+    for (var gy2 = 0; gy2 <= YMAX; gy2 += 20) ctx.fillText(gy2, L - 8, py(gy2) + 4);
+    ctx.save();
+    ctx.translate(20, T + PH / 2); ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center"; ctx.fillText("电位 φ / mV", 0, 0);
+    ctx.restore();
+
+    // 1/e 衰减位置（双电层厚度）
+    if (lam < XMAX) {
+      ctx.strokeStyle = "rgba(124,58,237,.55)"; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(px(lam), T); ctx.lineTo(px(lam), T + PH); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#7c3aed"; ctx.textAlign = "left";
+      ctx.fillText("1/κ = " + lam.toFixed(2) + " nm", px(lam) + 4, T + 16);
+    }
+
+    // 低电位近似：φ0 e^{-κx}
+    ctx.strokeStyle = "rgba(107,114,128,.8)"; ctx.lineWidth = 1.8;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    for (var x1 = 0; x1 <= XMAX; x1 += 0.25) {
+      var v1 = (P.phi0 * 1000) * Math.exp(-kapNm * x1);
+      if (x1 === 0) ctx.moveTo(px(x1), py(v1)); else ctx.lineTo(px(x1), py(v1));
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 完整 tanh 解
+    ctx.strokeStyle = "#1d4ed8"; ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    for (var x2 = 0; x2 <= XMAX; x2 += 0.25) {
+      var v2 = phi(x2 * 1e-9, kap) * 1000;
+      if (x2 === 0) ctx.moveTo(px(x2), py(v2)); else ctx.lineTo(px(x2), py(v2));
+    }
+    ctx.stroke();
+
+    // 表面电位点
+    ctx.fillStyle = "#1d4ed8";
+    ctx.beginPath(); ctx.arc(px(0), py(P.phi0 * 1000), 5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+
+    // 图例
+    ctx.textAlign = "left"; ctx.font = "12px system-ui,sans-serif";
+    ctx.strokeStyle = "#1d4ed8"; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(L + 14, T + 16); ctx.lineTo(L + 42, T + 16); ctx.stroke();
+    ctx.fillStyle = "#374151"; ctx.fillText("完整解 tanh", L + 48, T + 20);
+    ctx.strokeStyle = "rgba(107,114,128,.8)"; ctx.lineWidth = 1.8; ctx.setLineDash([6, 5]);
+    ctx.beginPath(); ctx.moveTo(L + 150, T + 16); ctx.lineTo(L + 178, T + 16); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#374151"; ctx.fillText("低电位近似 φ₀e⁻ᵏˣ", L + 184, T + 20);
+
+    // 读数
+    var rd = document.getElementById("read");
+    rd.innerHTML =
+      "κ = <b>" + kapNm.toFixed(3) + " nm⁻¹</b>　" +
+      "双电层厚度 1/κ = <b>" + lam.toFixed(2) + " nm</b>　" +
+      "zeφ₀/kT = <b>" + (P.z * E_CHARGE * P.phi0 / (K_B * P.T)).toFixed(2) + "</b>" +
+      "（是否满足低电位近似）<br>" +
+      "κ ∝ z·√c：浓度增大 10 倍 → κ 增大 √10 ≈ 3.16 倍，双电层变薄；价数从 1→2 → κ 翻倍。";
+
+    // 滑块数值显示
+    document.getElementById("phi0v").textContent = (P.phi0 * 1000).toFixed(0) + " mV";
+    document.getElementById("cv2").textContent = P.c.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") + " M";
+    document.getElementById("zv").textContent = String(P.z);
+    document.getElementById("erv").textContent = String(P.er);
+    document.getElementById("Tv").textContent = P.T + " K";
+  }
+
+  // 绑定
+  ["phi0", "c", "z", "er", "T"].forEach(function (id) {
+    document.getElementById(id).addEventListener("input", function () {
+      readSliders(); draw();
+    });
+  });
+
+  readSliders();
+  draw();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,353 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>吸附滞后现象 · 球面 vs 柱面</title>
+<style>
+  :root { --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 22px 18px 56px; background: #fbfbfa; color: var(--ink);
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; line-height: 1.7;
+  }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 1.42em; color: #0b3d91; margin: 0 0 .2em; }
+  .sub { color: var(--sub); font-size: .9em; margin: 0 0 16px; }
+  .stage { background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px;
+           box-shadow:0 1px 4px rgba(16,24,40,.06); }
+  canvas { display:block; width:100%; height:auto; }
+  .panel { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px 26px;
+           margin-top:14px; background:#fff; border:1px solid var(--line);
+           border-radius:12px; padding:14px 20px; }
+  @media (max-width:760px){ .panel{ grid-template-columns:1fr; } }
+  .ctrl label { display:flex; justify-content:space-between; font-weight:700;
+                font-size:.93em; margin-bottom:5px; }
+  .ctrl label span { color:#b42318; font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; accent-color:#1d4ed8; cursor:pointer; }
+  .readout { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px 28px;
+             border-top:1px dashed var(--line); padding-top:12px; font-size:.93em; }
+  .readout b { color:#0b3d91; font-variant-numeric:tabular-nums; }
+  .expo { margin-top:14px; padding:12px 18px; border-radius:12px;
+          background:#fff8e6; border-left:4px solid #e0a800; }
+  .expo b { color:#b42318; }
+  .formula { text-align:center; font-size:1.02em; margin:10px 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>吸附滞后：球面 × 柱面 × 接触角</h1>
+  <p class="sub">吸附走【柱面】、脱附走【球面】，两者压差差 2 倍；再加上前进/后退接触角不同 —— 两条支线就分开了。</p>
+
+  <div class="stage">
+    <canvas id="cv" width="1960" height="1060"></canvas>
+  </div>
+
+  <div class="panel">
+    <div class="ctrl">
+      <label>孔径 r <span id="rv">5.0 nm</span></label>
+      <input type="range" id="rs" min="15" max="150" value="50" step="1">
+    </div>
+    <div class="ctrl">
+      <label>前进角 θa <span id="av">20°</span></label>
+      <input type="range" id="as" min="0" max="80" value="20" step="1">
+    </div>
+    <div class="ctrl">
+      <label>后退角 θd <span id="dv">10°</span></label>
+      <input type="range" id="ds" min="0" max="80" value="10" step="1">
+    </div>
+    <div class="readout">
+      <div>x''（吸附陡升）= <b id="xa">0.900</b></div>
+      <div>x'（脱附骤降）= <b id="xd">0.809</b></div>
+      <div>滞后宽度 Δx = <b id="dx">0.091</b></div>
+      <div>状态：<b id="mode">吸附中</b></div>
+    </div>
+  </div>
+
+  <p class="formula">
+    吸附（柱面）：<code>x'' = exp[ −γVm·cosθa / (rRT) ]</code>　　
+    脱附（球面）：<code>x' = exp[ −2γVm·cosθd / (rRT) ]</code>
+  </p>
+
+  <div class="expo" id="expo">
+    拖动滑块：<b>r 变小</b>看滞后圈如何整体左移并变宽；<b>θa 与 θd 拉开</b>看两支如何进一步分离。
+  </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  const DPR = 2, W = 980, H = 530;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  const PAD = { l: 84, r: 40, t: 52, b: 76 };
+  const PW = W - PAD.l - PAD.r, PH = H - PAD.t - PAD.b;
+  const XMAX = 1.0, YMAX = 6.2;
+
+  const COL = {
+    axis: "#374151", grid: "#e6e9ef", ink: "#1f2328", sub: "#6b7280",
+    ads: "#1d4ed8", des: "#dc2626", base: "#9ca3af", band: "rgba(124,58,237,.12)",
+    cursor: "#7c3aed"
+  };
+
+  // 物性（水，298 K）
+  const GAMMA = 0.0728, VM = 18e-6, R = 8.314, T = 298;
+  const RV = GAMMA * VM / (R * T);   // ≈ 5.29e-10 m
+
+  const V_SAT = 5.4;
+
+  let rNm = 5.0, thA = 20, thD = 10;
+
+  const sig = z => 1 / (1 + Math.exp(-z));
+
+  function xAds() { return Math.exp(-RV * Math.cos(thA * Math.PI / 180) / (rNm * 1e-9)); }
+  function xDes() { return Math.exp(-2 * RV * Math.cos(thD * Math.PI / 180) / (rNm * 1e-9)); }
+
+  function vBase(x) { return 2.0 * (10 * x) / (1 + 10 * x); }
+
+  function vAds(x) {
+    const xa = xAds(), b = vBase(x);
+    return b + (V_SAT - b) * sig((x - xa) / 0.009);
+  }
+  function vDes(x) {
+    const xd = xDes(), b = vBase(x);
+    return b + (V_SAT - b) * sig((x - xd) / 0.009);
+  }
+
+  const px = x => PAD.l + (x / XMAX) * PW;
+  const py = y => PAD.t + PH - (y / YMAX) * PH;
+
+  function drawGrid() {
+    ctx.strokeStyle = COL.grid; ctx.lineWidth = 1;
+    for (let i = 0; i <= 10; i++) {
+      const X = px(i / 10);
+      ctx.beginPath(); ctx.moveTo(X, PAD.t); ctx.lineTo(X, PAD.t + PH); ctx.stroke();
+    }
+    for (let v = 0; v <= YMAX; v += 1) {
+      ctx.beginPath(); ctx.moveTo(PAD.l, py(v)); ctx.lineTo(PAD.l + PW, py(v)); ctx.stroke();
+    }
+  }
+
+  function drawAxes() {
+    ctx.strokeStyle = COL.axis; ctx.fillStyle = COL.axis; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(PAD.l, PAD.t + PH); ctx.lineTo(PAD.l + PW + 12, PAD.t + PH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(PAD.l, PAD.t + PH); ctx.lineTo(PAD.l, PAD.t - 10); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(PAD.l + PW + 18, PAD.t + PH - 5);
+    ctx.lineTo(PAD.l + PW + 6, PAD.t + PH);
+    ctx.lineTo(PAD.l + PW + 18, PAD.t + PH + 5); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(PAD.l - 5, PAD.t - 16);
+    ctx.lineTo(PAD.l, PAD.t - 4);
+    ctx.lineTo(PAD.l + 5, PAD.t - 16); ctx.fill();
+
+    ctx.font = "13px 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    for (let i = 0; i <= 10; i++) {
+      const x = i / 10, X = px(x);
+      ctx.beginPath(); ctx.moveTo(X, PAD.t + PH); ctx.lineTo(X, PAD.t + PH + 6); ctx.stroke();
+      ctx.fillText(x.toFixed(1), X, PAD.t + PH + 11);
+    }
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let v = 0; v <= YMAX - 0.2; v += 1) {
+      ctx.beginPath(); ctx.moveTo(PAD.l - 6, py(v)); ctx.lineTo(PAD.l, py(v)); ctx.stroke();
+      ctx.fillText(String(v), PAD.l - 10, py(v));
+    }
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.font = "15px 'Microsoft YaHei', sans-serif";
+    ctx.fillText("相对压力  x = p / p*", PAD.l + PW / 2, PAD.t + PH + 40);
+    ctx.save();
+    ctx.translate(24, PAD.t + PH / 2); ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    ctx.fillText("吸附量  V", 0, 0);
+    ctx.restore();
+  }
+
+  function curve(fn, color, width, dash) {
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = "round";
+    if (dash) ctx.setLineDash(dash);
+    ctx.beginPath();
+    const N = 420;
+    for (let i = 0; i <= N; i++) {
+      const x = (i / N) * 0.995;
+      const X = px(x), Y = py(Math.min(fn(x), YMAX));
+      if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function fillLoop() {
+    const N = 300;
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) {
+      const x = (i / N) * 0.99;
+      const X = px(x), Y = py(Math.min(vAds(x), YMAX));
+      if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+    }
+    for (let i = N; i >= 0; i--) {
+      const x = (i / N) * 0.99;
+      ctx.lineTo(px(x), py(Math.min(vDes(x), YMAX)));
+    }
+    ctx.closePath();
+    ctx.fillStyle = COL.band;
+    ctx.fill();
+  }
+
+  function vline(x, color, dash) {
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = 1.4;
+    ctx.setLineDash(dash || [5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(px(x), PAD.t + PH);
+    ctx.lineTo(px(x), py(V_SAT * 0.15));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawStatic() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+
+    drawGrid();
+    drawAxes();
+    fillLoop();
+
+    curve(vBase, COL.base, 1.8, [5, 4]);
+    curve(vAds, COL.ads, 3.0);
+    curve(vDes, COL.des, 3.0);
+
+    const xa = xAds(), xd = xDes();
+    vline(xa, COL.ads, [6, 4]);
+    vline(xd, COL.des, [6, 4]);
+
+    // 陡升/骤降标注
+    ctx.font = "13px 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = COL.ads;
+    ctx.textBaseline = "bottom";
+    ctx.fillText("x'' = " + xa.toFixed(3), px(xa), py(V_SAT) - 8);
+    ctx.fillStyle = COL.des;
+    ctx.textBaseline = "top";
+    ctx.fillText("x' = " + xd.toFixed(3), px(xd), py(V_SAT * 0.15) + 6);
+
+    // 图例
+    const bx = PAD.l + 24, by = PAD.t + 18;
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.font = "13px 'Microsoft YaHei', sans-serif";
+    const items = [
+      [COL.ads, "吸附支（柱面凝结，cosθa）", null, 3.0],
+      [COL.des, "脱附支（球面蒸发，cosθd）", null, 3.0],
+      [COL.base, "未凝结时的多层吸附", [5, 4], 1.8]
+    ];
+    items.forEach(([col, lab, dash, w], i) => {
+      const y = by + i * 22;
+      ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w;
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath(); ctx.moveTo(bx, y); ctx.lineTo(bx + 30, y); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = COL.ink; ctx.fillText(lab, bx + 38, y);
+    });
+
+    // 滞后区标注
+    ctx.fillStyle = "#7c3aed";
+    ctx.font = "12.5px 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const xm = (xa + xd) / 2;
+    if (xa - xd > 0.04) {
+      ctx.fillText("滞后区", px(xm), py((vAds(xm) + vDes(xm)) / 2));
+    }
+  }
+
+  // ---------- 动画点 ----------
+  let t = 0, last = performance.now();
+  let playing = true;
+
+  function draw() {
+    drawStatic();
+
+    const xa = xAds(), xd = xDes();
+    if (t < 1) {
+      const x = t;
+      const y = vAds(x);
+      dot(x, y, COL.ads, "吸附");
+    } else {
+      const x = 2 - t;
+      const y = vDes(x);
+      dot(x, y, COL.des, "脱附");
+    }
+
+    document.getElementById("xa").textContent = xa.toFixed(3);
+    document.getElementById("xd").textContent = xd.toFixed(3);
+    document.getElementById("dx").textContent = (xa - xd).toFixed(3);
+    document.getElementById("mode").textContent = t < 1 ? "吸附中 →" : "← 脱附中";
+  }
+
+  function dot(x, y, color, label) {
+    const X = px(x), Y = py(Math.min(y, YMAX));
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(X, Y, 6.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.2; ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.font = "bold 13px 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.fillText(label, X + 10, Y - 6);
+    ctx.restore();
+  }
+
+  function loop(now) {
+    const dt = Math.min(now - last, 60) / 1000;
+    last = now;
+    if (playing) {
+      t += dt * 0.22;
+      if (t >= 2) t = 0;
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- 控件 ----------
+  const rs = document.getElementById("rs");
+  const as = document.getElementById("as");
+  const ds = document.getElementById("ds");
+
+  function sync() {
+    rNm = +rs.value / 10;
+    thA = +as.value;
+    thD = +ds.value;
+    if (thD > thA) { thD = thA; ds.value = String(thD); }
+    document.getElementById("rv").textContent = rNm.toFixed(1) + " nm";
+    document.getElementById("av").textContent = thA + "°";
+    document.getElementById("dv").textContent = thD + "°";
+
+    const xa = xAds(), xd = xDes();
+    const ex = document.getElementById("expo");
+    if (thA === thD) {
+      ex.innerHTML = "<b>θa = θd</b>：没有接触角滞后，此时滞后完全来自<b>球面/柱面差 2 倍</b>——这是曲率本身造成的滞后。";
+    } else {
+      ex.innerHTML = "<b>θa = " + thA + "° > θd = " + thD + "°</b>：接触角滞后叠加进来，两支进一步分开。<b>Δθ 越大，滞后圈越宽</b>。";
+    }
+    if (rNm <= 3) {
+      ex.innerHTML += "<br><b>r 很小</b>：x' 和 x'' 都落到低压区，滞后圈整体左移——小孔在低相对压力就凝结。";
+    } else if (rNm >= 12) {
+      ex.innerHTML += "<br><b>r 很大</b>：x' 和 x'' 都靠近 1，滞后圈被挤到高压端、变窄。";
+    }
+    draw();
+  }
+
+  rs.addEventListener("input", sync);
+  as.addEventListener("input", sync);
+  ds.addEventListener("input", sync);
+
+  sync();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

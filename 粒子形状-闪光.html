@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>粒子形状与闪光 · 3D：球 · 棒 · 片</title>
+<style>
+  :root{ --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee; }
+  *{box-sizing:border-box}
+  body{ margin:0; padding:16px 18px 34px; background:#f7f8fa; color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif; }
+  main{ max-width:1180px; margin:0 auto; }
+  h1{ font-size:1.28em; color:#0b3d91; margin:0 0 .15em; }
+  .sub{ color:var(--sub); font-size:.86em; margin:0 0 12px; }
+  .row{ display:flex; gap:13px; flex-wrap:wrap; }
+  .card{ flex:1 1 320px; background:#fff; border:1px solid var(--line);
+    border-radius:12px; padding:9px 11px; }
+  .card h2{ font-size:.96em; margin:0 0 3px; }
+  .card .tag{ font-size:.78em; color:var(--sub); margin:0 0 6px; }
+  canvas{ display:block; width:100%; height:auto; }
+  .graph{ margin-top:5px; }
+  .ctrl{ display:flex; gap:11px; align-items:center; margin-top:12px; flex-wrap:wrap;
+    background:#fff; border:1px solid var(--line); border-radius:12px; padding:9px 15px; }
+  button{ font:inherit; padding:.42em 1.05em; border:1px solid #c3cad6; border-radius:8px;
+    background:#fff; cursor:pointer; }
+  button:hover{ background:#eef2f8; }
+  button.on{ background:#1d4ed8; color:#fff; border-color:transparent; }
+  .read{ font-size:.85em; color:#374151; }
+  .expo{ margin-top:12px; padding:10px 15px; border-radius:12px; background:#fff8e6;
+    border-left:4px solid #e0a800; font-size:.89em; line-height:1.7; }
+</style>
+</head>
+<body>
+<main>
+  <h1>粒子形状与闪光（3D）：球 · 棒 · 片</h1>
+  <p class="sub">光沿 z 轴射入；散射光强 ∝ 粒子在 xy 平面的投影面积。粒子在三维空间中转动 → 投影面积变化 → 闪光。</p>
+
+  <div class="row">
+    <div class="card">
+      <h2>① 球 / 立方体（三轴相等）</h2>
+      <p class="tag">各向同性：怎么转投影都是圆 → 不闪光</p>
+      <canvas id="c0"></canvas>
+      <canvas id="g0" class="graph"></canvas>
+    </div>
+    <div class="card">
+      <h2>② 棒 / 针（两短轴、一长轴）</h2>
+      <p class="tag">静止：随机翻转 → 闪光；流动：长轴沿流线 → 投影稳定</p>
+      <canvas id="c1"></canvas>
+      <canvas id="g1" class="graph"></canvas>
+    </div>
+    <div class="card">
+      <h2>③ 片 / 盘（两长轴、一短轴）</h2>
+      <p class="tag">静止：随机翻转 → 闪光；流动：剪切翻滚 → 仍闪光</p>
+      <canvas id="c2"></canvas>
+      <canvas id="g2" class="graph"></canvas>
+    </div>
+  </div>
+
+  <div class="ctrl">
+    <button id="btnStill" class="on">静止（布朗转动）</button>
+    <button id="btnFlow">流动（剪切取向）</button>
+    <button id="btnPlay">暂停</button>
+    <button id="btnReset">重置</button>
+    <span class="read" id="read">—</span>
+  </div>
+
+  <div class="expo">
+    <b>投影面积</b>（椭球 x<sup>2</sup>/a<sup>2</sup> + y<sup>2</sup>/b<sup>2</sup> + z<sup>2</sup>/c<sup>2</sup> = 1，投影到 xy 平面）：<br>
+    朝向矩阵 Q = R · diag(1/a<sup>2</sup>, 1/b<sup>2</sup>, 1/c<sup>2</sup>) · R<sup>T</sup>；<br>
+    投影椭圆矩阵 P = Q<sub>2×2</sub> − q q<sup>T</sup> / Q<sub>zz</sub>（q = (Q<sub>xz</sub>, Q<sub>yz</sub>)）；<br>
+    投影面积 A = π / √(det P)。<br>
+    球恒为 πa<sup>2</sup>；棒在 πb<sup>2</sup> ~ πab 之间；片在 πac ~ πa<sup>2</sup> 之间。
+  </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ============ 3×3 矩阵工具 ============ */
+  function mIdent() { return [[1,0,0],[0,1,0],[0,0,1]]; }
+  function mMul(A, B) {
+    var C = [[0,0,0],[0,0,0],[0,0,0]];
+    for (var i = 0; i < 3; i++)
+      for (var j = 0; j < 3; j++)
+        for (var k = 0; k < 3; k++)
+          C[i][j] += A[i][k] * B[k][j];
+    return C;
+  }
+  function mVec(A, v) {
+    return [
+      A[0][0]*v[0] + A[0][1]*v[1] + A[0][2]*v[2],
+      A[1][0]*v[0] + A[1][1]*v[1] + A[1][2]*v[2],
+      A[2][0]*v[0] + A[2][1]*v[1] + A[2][2]*v[2]
+    ];
+  }
+  function rotAxis(axis, ang) {
+    var x = axis[0], y = axis[1], z = axis[2];
+    var L = Math.sqrt(x*x + y*y + z*z) || 1;
+    x /= L; y /= L; z /= L;
+    var c = Math.cos(ang), s = Math.sin(ang), t = 1 - c;
+    return [
+      [t*x*x + c,   t*x*y - s*z, t*x*z + s*y],
+      [t*x*y + s*z, t*y*y + c,   t*y*z - s*x],
+      [t*x*z - s*y, t*y*z + s*x, t*z*z + c]
+    ];
+  }
+  function rotX(a) { return rotAxis([1,0,0], a); }
+  function rotY(a) { return rotAxis([0,1,0], a); }
+  function rotZ(a) { return rotAxis([0,0,1], a); }
+  function randDir() {
+    var u = Math.random() * 2 - 1, phi = Math.random() * Math.PI * 2;
+    var s = Math.sqrt(1 - u * u);
+    return [s * Math.cos(phi), s * Math.sin(phi), u];
+  }
+
+  /* ============ 粒子 ============ */
+  // 椭球：半轴 a（沿局部 x 轴）、b（局部 y）、c（局部 z）
+  var parts = [
+    { kind: "sphere",  a: 1.0, b: 1.0, c: 1.0,  R: mIdent(), hist: [], I: 1, cv: null, gv: null },
+    { kind: "prolate", a: 1.0, b: 0.32, c: 0.32, R: rotZ(0.5), hist: [], I: 1, cv: null, gv: null },
+    { kind: "oblate",  a: 1.0, b: 1.0, c: 0.24, R: rotX(0.6), hist: [], I: 1, cv: null, gv: null }
+  ];
+
+  var mode = "still";
+  var playing = true;
+
+  /* ============ 投影面积 ============ */
+  function projArea(p) {
+    var R = p.R;
+    var inv = [1/(p.a*p.a), 1/(p.b*p.b), 1/(p.c*p.c)];
+    // Q = R * diag(inv) * R^T
+    var Q = [[0,0,0],[0,0,0],[0,0,0]];
+    for (var i = 0; i < 3; i++)
+      for (var j = 0; j < 3; j++) {
+        var s = 0;
+        for (var k = 0; k < 3; k++) s += R[i][k] * inv[k] * R[j][k];
+        Q[i][j] = s;
+      }
+    var q = [Q[0][2], Q[1][2]];
+    var Qzz = Q[2][2];
+    var P00 = Q[0][0] - q[0]*q[0]/Qzz;
+    var P01 = Q[0][1] - q[0]*q[1]/Qzz;
+    var P11 = Q[1][1] - q[1]*q[1]/Qzz;
+    var det = P00*P11 - P01*P01;
+    if (det <= 1e-12) return 0;
+    return Math.PI / Math.sqrt(det);
+  }
+  function maxArea(p) {
+    if (p.kind === "sphere") return Math.PI * p.a * p.a;
+    if (p.kind === "prolate") return Math.PI * p.a * p.b;
+    return Math.PI * p.a * p.a;
+  }
+
+  /* ============ 取向动力学 ============ */
+  function randomRot(dt) {
+    return rotAxis(randDir(), (Math.random() - 0.5) * 3.0 * dt);
+  }
+
+  function stepOrient(p, dt) {
+    if (p.kind === "sphere") return;           // 球不需要转
+
+    if (mode === "still") {
+      p.R = mMul(randomRot(dt), p.R);
+      return;
+    }
+
+    if (p.kind === "prolate") {
+      // 长轴 = 局部 x 轴在世界中的方向（R 第一列）
+      var v = [p.R[0][0], p.R[1][0], p.R[2][0]];
+      var zc = v[2];
+      if (Math.abs(zc) > 0.02) {
+        // 目标：把 v 转到 xy 平面（去掉 z 分量）
+        var w = [v[0], v[1], 0];
+        var L = Math.sqrt(w[0]*w[0] + w[1]*w[1]);
+        if (L < 1e-6) w = [1, 0, 0]; else { w[0] /= L; w[1] /= L; }
+        // 旋转轴 = v × w
+        var ax = [
+          v[1]*w[2] - v[2]*w[1],
+          v[2]*w[0] - v[0]*w[2],
+          v[0]*w[1] - v[1]*w[0]
+        ];
+        var aL = Math.sqrt(ax[0]*ax[0] + ax[1]*ax[1] + ax[2]*ax[2]);
+        if (aL > 1e-6) {
+          var ang = Math.acos(Math.max(-1, Math.min(1, v[0]*w[0] + v[1]*w[1] + v[2]*w[2])));
+          var step = Math.min(ang, 3.0 * dt);
+          p.R = mMul(rotAxis(ax, step), p.R);
+        }
+      }
+      // 小噪声
+      p.R = mMul(rotAxis(randDir(), 0.35 * dt), p.R);
+      return;
+    }
+
+    // 片：剪切下绕世界 x 轴翻滚
+    p.R = mMul(rotX(2.2 * dt), p.R);
+  }
+
+  /* ============ 画布 ============ */
+  function fit(cv) {
+    var r = cv.getBoundingClientRect();
+    var dpr = 2;
+    var w = Math.max(1, Math.round(r.width * dpr));
+    var h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    var ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return ctx;
+  }
+
+  function drawParticle(p, ctx, W, H) {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#0d1117";
+    ctx.fillRect(0, 0, W, H);
+
+    var cx = W / 2, cy = H / 2, S = Math.min(W, H) * 0.34;
+
+    // 光晕（亮度 ∝ 光强）
+    var glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * 1.6);
+    glow.addColorStop(0, "rgba(255,214,120," + (0.55 * p.I).toFixed(3) + ")");
+    glow.addColorStop(1, "rgba(255,214,120,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(cx, cy, S * 1.6, 0, Math.PI * 2); ctx.fill();
+
+    // 椭球线框：经线 + 纬线
+    var R = p.R;
+    function proj(u, v) {
+      // 局部单位球点
+      var x = p.a * Math.sin(u) * Math.cos(v);
+      var y = p.b * Math.sin(u) * Math.sin(v);
+      var z = p.c * Math.cos(u);
+      var w = mVec(R, [x, y, z]);
+      return [cx + w[0] * S, cy - w[1] * S, w[2]];
+    }
+
+    ctx.strokeStyle = "rgba(120,200,255,.55)";
+    ctx.lineWidth = 1.1;
+
+    // 经线（v 固定，u 变）
+    for (var lv = 0; lv < 8; lv++) {
+      var v2 = lv * Math.PI / 4;
+      ctx.beginPath();
+      for (var iu = 0; iu <= 40; iu++) {
+        var u2 = iu / 40 * Math.PI;
+        var q = proj(u2, v2);
+        if (iu === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+      }
+      ctx.stroke();
+    }
+    // 纬线（u 固定，v 变）
+    for (var iu2 = 1; iu2 < 8; iu2++) {
+      var u3 = iu2 * Math.PI / 8;
+      ctx.beginPath();
+      for (var iv = 0; iv <= 48; iv++) {
+        var v3 = iv / 48 * Math.PI * 2;
+        var q2 = proj(u3, v3);
+        if (iv === 0) ctx.moveTo(q2[0], q2[1]); else ctx.lineTo(q2[0], q2[1]);
+      }
+      ctx.stroke();
+    }
+
+    // 一根主轴（长轴方向）高亮
+    var ax = mVec(R, [p.a, 0, 0]);
+    ctx.strokeStyle = "rgba(255,214,120,.9)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - ax[0]*S, cy + ax[1]*S);
+    ctx.lineTo(cx + ax[0]*S, cy - ax[1]*S);
+    ctx.stroke();
+
+    // 标注
+    ctx.fillStyle = "#e6edf7";
+    ctx.font = "12px system-ui,sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("I / Imax = " + p.I.toFixed(2), 10, 18);
+    ctx.fillStyle = "#8b98ab";
+    ctx.fillText("3D 椭球 · 光沿 z 轴", 10, 36);
+  }
+
+  function drawGraph(p, ctx, W, H) {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "#eef0f4";
+    for (var i = 0; i <= 4; i++) {
+      ctx.beginPath(); ctx.moveTo(0, H * i / 4); ctx.lineTo(W, H * i / 4); ctx.stroke();
+    }
+    var N = p.hist.length;
+    if (N < 2) return;
+    ctx.strokeStyle = "#d97706";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (var j = 0; j < N; j++) {
+      var x = (j / (N - 1)) * W;
+      var y = H - p.hist[j] * H;
+      if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  var cvs = [];
+  for (var k = 0; k < 3; k++) {
+    cvs.push({
+      cv: document.getElementById("c" + k),
+      gv: document.getElementById("g" + k)
+    });
+  }
+
+  /* ============ 循环 ============ */
+  var last = 0, acc = 0, tick = 0;
+
+  function loop(ts) {
+    if (!last) last = ts;
+    var dt = Math.min((ts - last) / 1000, 0.05);
+    last = ts;
+
+    if (playing) {
+      tick += dt;
+      for (var i = 0; i < 3; i++) {
+        var p = parts[i];
+        stepOrient(p, dt);
+        p.I = projArea(p) / maxArea(p);
+      }
+      acc += dt;
+      if (acc > 0.06) {
+        acc = 0;
+        for (var i2 = 0; i2 < 3; i2++) {
+          var q = parts[i2];
+          q.hist.push(q.I);
+          if (q.hist.length > 220) q.hist.shift();
+        }
+      }
+    }
+
+    for (var j = 0; j < 3; j++) {
+      var p2 = parts[j];
+      var ctx = fit(cvs[j].cv);
+      var r1 = cvs[j].cv.getBoundingClientRect();
+      drawParticle(p2, ctx, r1.width, r1.height);
+
+      var gctx = fit(cvs[j].gv);
+      var r2 = cvs[j].gv.getBoundingClientRect();
+      drawGraph(p2, gctx, r2.width, r2.height);
+    }
+
+    document.getElementById("read").textContent =
+      "模式：" + (mode === "still" ? "静止（布朗转动）" : "流动（剪切）") +
+      "　　t = " + tick.toFixed(1) + " s";
+
+    requestAnimationFrame(loop);
+  }
+
+  /* ============ 控件 ============ */
+  var bS = document.getElementById("btnStill");
+  var bF = document.getElementById("btnFlow");
+  bS.addEventListener("click", function () {
+    mode = "still"; bS.classList.add("on"); bF.classList.remove("on");
+    for (var i = 0; i < 3; i++) parts[i].hist = [];
+  });
+  bF.addEventListener("click", function () {
+    mode = "flow"; bF.classList.add("on"); bS.classList.remove("on");
+    for (var i = 0; i < 3; i++) parts[i].hist = [];
+  });
+  document.getElementById("btnPlay").addEventListener("click", function () {
+    playing = !playing;
+    this.textContent = playing ? "暂停" : "播放";
+  });
+  document.getElementById("btnReset").addEventListener("click", function () {
+    parts[0].R = mIdent();
+    parts[1].R = rotZ(0.5);
+    parts[2].R = rotX(0.6);
+    for (var i = 0; i < 3; i++) { parts[i].hist = []; parts[i].I = 1; }
+    tick = 0;
+  });
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

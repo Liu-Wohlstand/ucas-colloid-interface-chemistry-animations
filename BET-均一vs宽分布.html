@@ -1,0 +1,464 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>均一 vs 不均一孔径 · BET 层数对比</title>
+<style>
+  :root { --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 22px 18px 56px; background: #fbfbfa; color: var(--ink);
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; line-height: 1.7;
+  }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 1.42em; color: #0b3d91; margin: 0 0 .2em; }
+  .sub { color: var(--sub); font-size: .9em; margin: 0 0 16px; }
+  .stage { background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px;
+           box-shadow:0 1px 4px rgba(16,24,40,.06); }
+  .stage + .stage { margin-top: 14px; }
+  .cap { font-size:.84em; color:var(--sub); text-align:center; margin:6px 0 2px; }
+  canvas { display:block; width:100%; height:auto; }
+  .bar { display:flex; align-items:center; gap:14px; margin-top:14px;
+         background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 18px; }
+  .bar button { font:inherit; font-size:.92em; padding:.42em 1em; cursor:pointer;
+                border:1px solid #c3cad6; border-radius:8px; background:#fff; color:#10336e; }
+  .bar button:hover { background:#eaeff8; }
+  .bar input[type=range] { flex:1; accent-color:#7c3aed; cursor:pointer; }
+  .cards { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
+  @media (max-width:700px){ .cards{ grid-template-columns:1fr; } }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 16px;
+          border-top:4px solid #94a3b8; }
+  .card.hom { border-top-color:#1d4ed8; }
+  .card.het { border-top-color:#dc2626; }
+  .card h3 { margin:0 0 6px; font-size:1.02em; }
+  .card .big { font-size:1.5em; font-weight:800; font-variant-numeric:tabular-nums; }
+  .card .row { display:flex; justify-content:space-between; font-size:.9em; color:#374151; }
+  .card .row b { color:#0b3d91; font-variant-numeric:tabular-nums; }
+  .expo { margin-top:14px; padding:12px 18px; border-radius:12px;
+          background:#fff8e6; border-left:4px solid #e0a800; min-height:3.4em; }
+  .expo b { color:#b42318; }
+</style>
+</head>
+<body>
+<main>
+  <h1>均一孔径 vs 宽分布孔径：n 是否恒定</h1>
+  <p class="sub">蓝线 = 孔径均一的材料；红线 = 宽分布材料。游标扫过时，看两条曲线各自“落在”哪条 n 层曲线上。</p>
+
+  <div class="stage">
+    <canvas id="c1" width="1960" height="860"></canvas>
+    <p class="cap">等温线：彩色细线是 n = 5 / 6 / 7 的理论曲线，粗线是两种材料的“实验曲线”</p>
+  </div>
+
+  <div class="stage">
+    <canvas id="c2" width="1960" height="480"></canvas>
+    <p class="cap">孔径分布（示意）：均一材料是单峰，宽分布材料是多个峰</p>
+  </div>
+
+  <div class="bar">
+    <button id="play">⏸ 暂停</button>
+    <input type="range" id="xs" min="0" max="1000" value="0">
+    <span style="color:#6b7280;font-size:.85em;">扫描相对压力</span>
+  </div>
+
+  <div class="cards">
+    <div class="card hom">
+      <h3>均一孔径材料</h3>
+      <div class="big" id="hn">n = 7</div>
+      <div class="row"><span>偏差</span><b id="hd">0.3%</b></div>
+      <div class="row"><span>孔径分布</span><b>单峰 4.9 nm</b></div>
+    </div>
+    <div class="card het">
+      <h3>宽分布材料</h3>
+      <div class="big" id="mn">n = 5</div>
+      <div class="row"><span>偏差</span><b id="md">0.4%</b></div>
+      <div class="row"><span>孔径分布</span><b>多峰 3.5 / 4.2 / 4.9 / 7+ nm</b></div>
+    </div>
+  </div>
+
+  <div class="expo" id="expo">拖动游标，观察两条曲线的差别。</div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  const C = 100;
+  const DPR = 2;
+  const XMAX = 0.90, YMAX = 10.0;
+
+  // ---------- 公式 ----------
+  function bet2(x) {
+    if (x >= 0.999999) return Infinity;
+    return C * x / ((1 - x) * (1 - x + C * x));
+  }
+  function bet3(x, n) {
+    if (x >= 0.999999) return C * n * (n + 1) / 2 / (1 + C * n);
+    const xn = Math.pow(x, n);
+    return (C * x * (1 - (n + 1) * xn + n * xn * x)) /
+           ((1 - x) * (1 + (C - 1) * x - C * xn * x));
+  }
+  const sig = (x, x0, w) => 1 / (1 + Math.exp(-(x - x0) / w));
+
+  // 均一材料：全程 n=7，毛细凝聚在窄区间内陡升
+  function vHom(x) {
+    return bet3(x, 7) + 4.6 / (1 + Math.exp(-(x - 0.755) / 0.009));
+  }
+
+  // 宽分布材料：n=5 → 6 → 7 → 更大孔（分段换乘）
+  function vHet(x) {
+    const w = 0.012;
+    const b = sig(x, 0.58, w), c2 = sig(x, 0.66, w), d = sig(x, 0.75, w);
+    return (1 - b) * bet3(x, 5) + (b - c2) * bet3(x, 6)
+         + (c2 - d) * bet3(x, 7) + d * bet3(x, 12);
+  }
+
+  const rnd = i => { const t = Math.sin(i * 12.9898) * 43758.5453; return t - Math.floor(t); };
+  const noise = i => (rnd(i) - 0.5) * 0.008;
+
+  const N = 181;
+  const DH = [], DM = [];
+  for (let i = 0; i < N; i++) {
+    const x = (i / (N - 1)) * 0.895;
+    DH.push({ x, y: vHom(x) * (1 + noise(i)) });
+    DM.push({ x, y: vHet(x) * (1 + noise(i + 100)) });
+  }
+
+  // ---------- 画布 1：等温线 ----------
+  const c1 = document.getElementById("c1");
+  const g1 = c1.getContext("2d");
+  const W1 = 980, H1 = 430;
+  g1.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const P1 = { l: 78, r: 132, t: 40, b: 66 };
+  const PW1 = W1 - P1.l - P1.r, PH1 = H1 - P1.t - P1.b;
+  const px1 = x => P1.l + (x / XMAX) * PW1;
+  const py1 = y => P1.t + PH1 - (y / YMAX) * PH1;
+
+  const COL = {
+    axis: "#374151", grid: "#e6e9ef", ink: "#1f2328", sub: "#6b7280",
+    hom: "#1d4ed8", het: "#dc2626", cursor: "#7c3aed",
+    n5: "#93c5fd", n6: "#86efac", n7: "#fdba74"
+  };
+
+  const isoStat = document.createElement("canvas");
+  isoStat.width = W1 * DPR; isoStat.height = H1 * DPR;
+  const s1 = isoStat.getContext("2d");
+  s1.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  function drawIsoStatic() {
+    s1.fillStyle = "#fff"; s1.fillRect(0, 0, W1, H1);
+
+    s1.strokeStyle = COL.grid; s1.lineWidth = 1;
+    for (let i = 0; i <= 9; i++) {
+      const X = px1(i / 10 * XMAX / 0.9);
+      s1.beginPath(); s1.moveTo(X, P1.t); s1.lineTo(X, P1.t + PH1); s1.stroke();
+    }
+    for (let v = 0; v <= YMAX; v += 2) {
+      s1.beginPath(); s1.moveTo(P1.l, py1(v)); s1.lineTo(P1.l + PW1, py1(v)); s1.stroke();
+    }
+
+    s1.strokeStyle = COL.axis; s1.fillStyle = COL.axis; s1.lineWidth = 1.6;
+    s1.beginPath(); s1.moveTo(P1.l, P1.t + PH1); s1.lineTo(P1.l + PW1 + 10, P1.t + PH1); s1.stroke();
+    s1.beginPath(); s1.moveTo(P1.l, P1.t + PH1); s1.lineTo(P1.l, P1.t - 8); s1.stroke();
+    s1.beginPath();
+    s1.moveTo(P1.l + PW1 + 15, P1.t + PH1 - 5);
+    s1.lineTo(P1.l + PW1 + 4, P1.t + PH1);
+    s1.lineTo(P1.l + PW1 + 15, P1.t + PH1 + 5); s1.fill();
+
+    s1.font = "13px 'Microsoft YaHei', sans-serif";
+    s1.textAlign = "center"; s1.textBaseline = "top";
+    for (let i = 0; i <= 9; i++) {
+      const x = i / 10 * XMAX / 0.9, X = px1(x);
+      s1.beginPath(); s1.moveTo(X, P1.t + PH1); s1.lineTo(X, P1.t + PH1 + 6); s1.stroke();
+      s1.fillText(x.toFixed(1), X, P1.t + PH1 + 10);
+    }
+    s1.textAlign = "right"; s1.textBaseline = "middle";
+    for (let v = 0; v <= YMAX; v += 2) {
+      s1.beginPath(); s1.moveTo(P1.l - 6, py1(v)); s1.lineTo(P1.l, py1(v)); s1.stroke();
+      s1.fillText(String(v), P1.l - 10, py1(v));
+    }
+    s1.textAlign = "center"; s1.textBaseline = "top";
+    s1.font = "14px 'Microsoft YaHei', sans-serif";
+    s1.fillText("相对压力  x = p / p*", P1.l + PW1 / 2, P1.t + PH1 + 36);
+    s1.save();
+    s1.translate(22, P1.t + PH1 / 2); s1.rotate(-Math.PI / 2);
+    s1.textAlign = "center"; s1.textBaseline = "bottom";
+    s1.fillText("V / Vm", 0, 0);
+    s1.restore();
+
+    s1.save();
+    s1.beginPath(); s1.rect(P1.l, P1.t, PW1, PH1); s1.clip();
+
+    // 理论曲线（细）
+    for (const [n, col] of [[5, COL.n5], [6, COL.n6], [7, COL.n7]]) {
+      s1.strokeStyle = col; s1.lineWidth = 2.2;
+      s1.beginPath();
+      for (let i = 0; i <= 800; i++) {
+        const x = i / 800 * XMAX;
+        const y = Math.min(bet3(x, n), YMAX * 2);
+        const X = px1(x), Y = py1(y);
+        if (i === 0) s1.moveTo(X, Y); else s1.lineTo(X, Y);
+      }
+      s1.stroke();
+    }
+
+    s1.lineWidth = 2.8; s1.lineJoin = "round";
+    // 均一
+    s1.strokeStyle = COL.hom;
+    s1.beginPath();
+    DH.forEach((d, i) => {
+      const X = px1(d.x), Y = py1(Math.min(d.y, YMAX * 2));
+      if (i === 0) s1.moveTo(X, Y); else s1.lineTo(X, Y);
+    });
+    s1.stroke();
+    // 宽分布
+    s1.strokeStyle = COL.het;
+    s1.setLineDash([8, 4]);
+    s1.beginPath();
+    DM.forEach((d, i) => {
+      const X = px1(d.x), Y = py1(Math.min(d.y, YMAX * 2));
+      if (i === 0) s1.moveTo(X, Y); else s1.lineTo(X, Y);
+    });
+    s1.stroke();
+    s1.setLineDash([]);
+
+    // 散点
+    for (const [arr, col] of [[DH, COL.hom], [DM, COL.het]]) {
+      s1.fillStyle = "#fff"; s1.strokeStyle = col; s1.lineWidth = 1.2;
+      arr.forEach((d, i) => {
+        if (i % 3) return;
+        const X = px1(d.x), Y = py1(Math.min(d.y, YMAX * 2));
+        s1.beginPath(); s1.arc(X, Y, 2.2, 0, Math.PI * 2); s1.fill(); s1.stroke();
+      });
+    }
+    s1.restore();
+
+    // 图例
+    const bx = P1.l + PW1 + 16, by = P1.t + 10;
+    s1.font = "12.5px 'Microsoft YaHei', sans-serif";
+    s1.textAlign = "left"; s1.textBaseline = "middle";
+    const items = [
+      [COL.hom, "均一孔径", null, 2.8],
+      [COL.het, "宽分布", [8, 4], 2.8],
+      [COL.n5, "n = 5", null, 2.2],
+      [COL.n6, "n = 6", null, 2.2],
+      [COL.n7, "n = 7", null, 2.2]
+    ];
+    items.forEach(([col, lab, dash, w], i) => {
+      const y = by + i * 22;
+      s1.save(); s1.strokeStyle = col; s1.lineWidth = w;
+      if (dash) s1.setLineDash(dash);
+      s1.beginPath(); s1.moveTo(bx, y); s1.lineTo(bx + 24, y); s1.stroke();
+      s1.restore();
+      s1.fillStyle = COL.ink; s1.fillText(lab, bx + 32, y);
+    });
+  }
+
+  drawIsoStatic();
+
+  // ---------- 画布 2：孔径分布 ----------
+  const c2 = document.getElementById("c2");
+  const g2 = c2.getContext("2d");
+  const W2 = 980, H2 = 240;
+  g2.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const P2 = { l: 78, r: 60, t: 28, b: 52 };
+  const PW2 = W2 - P2.l - P2.r, PH2 = H2 - P2.t - P2.b;
+  const DMIN = 1.5, DMAXD = 9.0, YMAX2 = 1.25;
+  const px2 = d => P2.l + (d - DMIN) / (DMAXD - DMIN) * PW2;
+  const py2 = v => P2.t + PH2 - (v / YMAX2) * PH2;
+
+  function gauss(d, mu, sd) { return Math.exp(-Math.pow((d - mu) / sd, 2)); }
+
+  function homDist(d) { return gauss(d, 4.9, 0.28); }
+  function hetDist(d) {
+    return 0.85 * gauss(d, 3.5, 0.42) + 0.7 * gauss(d, 4.2, 0.42)
+         + 0.6 * gauss(d, 4.9, 0.42) + 0.5 * gauss(d, 7.4, 0.9);
+  }
+
+  function drawDist() {
+    g2.clearRect(0, 0, W2, H2);
+    g2.fillStyle = "#fff"; g2.fillRect(0, 0, W2, H2);
+
+    g2.strokeStyle = COL.grid; g2.lineWidth = 1;
+    for (let d = 2; d <= 9; d++) {
+      const X = px2(d);
+      g2.beginPath(); g2.moveTo(X, P2.t); g2.lineTo(X, P2.t + PH2); g2.stroke();
+    }
+    for (let v = 0; v <= 1.2; v += 0.3) {
+      g2.beginPath(); g2.moveTo(P2.l, py2(v)); g2.lineTo(P2.l + PW2, py2(v)); g2.stroke();
+    }
+
+    g2.strokeStyle = COL.axis; g2.fillStyle = COL.axis; g2.lineWidth = 1.5;
+    g2.beginPath(); g2.moveTo(P2.l, P2.t + PH2); g2.lineTo(P2.l + PW2 + 8, P2.t + PH2); g2.stroke();
+    g2.beginPath(); g2.moveTo(P2.l, P2.t + PH2); g2.lineTo(P2.l, P2.t - 6); g2.stroke();
+
+    g2.font = "13px 'Microsoft YaHei', sans-serif";
+    g2.textAlign = "center"; g2.textBaseline = "top";
+    for (let d = 2; d <= 9; d++) {
+      const X = px2(d);
+      g2.beginPath(); g2.moveTo(X, P2.t + PH2); g2.lineTo(X, P2.t + PH2 + 5); g2.stroke();
+      g2.fillText(String(d), X, P2.t + PH2 + 9);
+    }
+    g2.textAlign = "right"; g2.textBaseline = "middle";
+    for (let v = 0; v <= 1.2; v += 0.3) {
+      g2.beginPath(); g2.moveTo(P2.l - 5, py2(v)); g2.lineTo(P2.l, py2(v)); g2.stroke();
+      g2.fillText(v.toFixed(1), P2.l - 9, py2(v));
+    }
+    g2.textAlign = "center"; g2.textBaseline = "top";
+    g2.font = "14px 'Microsoft YaHei', sans-serif";
+    g2.fillText("孔径  D / nm", P2.l + PW2 / 2, P2.t + PH2 + 28);
+    g2.save();
+    g2.translate(22, P2.t + PH2 / 2); g2.rotate(-Math.PI / 2);
+    g2.textAlign = "center"; g2.textBaseline = "bottom";
+    g2.fillText("dV / dD（相对）", 0, 0);
+    g2.restore();
+
+    // 均一：单峰填充
+    g2.beginPath();
+    g2.moveTo(px2(DMIN), py2(0));
+    for (let d = DMIN; d <= DMAXD; d += 0.02) g2.lineTo(px2(d), py2(homDist(d)));
+    g2.lineTo(px2(DMAXD), py2(0));
+    g2.closePath();
+    g2.fillStyle = "rgba(29,78,216,.18)";
+    g2.fill();
+
+    // 宽分布：多峰填充
+    g2.beginPath();
+    g2.moveTo(px2(DMIN), py2(0));
+    for (let d = DMIN; d <= DMAXD; d += 0.02) g2.lineTo(px2(d), py2(hetDist(d)));
+    g2.lineTo(px2(DMAXD), py2(0));
+    g2.closePath();
+    g2.fillStyle = "rgba(220,38,38,.14)";
+    g2.fill();
+
+    // 轮廓线
+    g2.lineWidth = 2.6;
+    g2.strokeStyle = COL.hom;
+    g2.beginPath();
+    for (let d = DMIN; d <= DMAXD; d += 0.02) {
+      const X = px2(d), Y = py2(homDist(d));
+      if (d === DMIN) g2.moveTo(X, Y); else g2.lineTo(X, Y);
+    }
+    g2.stroke();
+
+    g2.strokeStyle = COL.het; g2.setLineDash([7, 4]);
+    g2.beginPath();
+    for (let d = DMIN; d <= DMAXD; d += 0.02) {
+      const X = px2(d), Y = py2(hetDist(d));
+      if (d === DMIN) g2.moveTo(X, Y); else g2.lineTo(X, Y);
+    }
+    g2.stroke();
+    g2.setLineDash([]);
+
+    // 峰标注
+    g2.font = "11.5px 'Microsoft YaHei', sans-serif";
+    g2.textAlign = "center"; g2.textBaseline = "bottom";
+    g2.fillStyle = COL.hom;
+    g2.fillText("n=7", px2(4.9), py2(homDist(4.9)) - 4);
+
+    g2.fillStyle = COL.het;
+    const peaks = [[3.5, "n=5"], [4.2, "n=6"], [4.9, "n=7"], [7.4, "更大孔"]];
+    for (const [d, lab] of peaks) {
+      g2.fillText(lab, px2(d), py2(hetDist(d)) - 4);
+    }
+  }
+
+  drawDist();
+
+  // ---------- 动态 ----------
+  let xcur = 0, playing = true, last = performance.now();
+
+  function dist(arr, x) {
+    let lo = arr[0], hi = arr[arr.length - 1];
+    for (let i = 0; i < arr.length - 1; i++) {
+      if (arr[i].x <= x && arr[i + 1].x >= x) { lo = arr[i]; hi = arr[i + 1]; break; }
+    }
+    const t = (x - lo.x) / Math.max(hi.x - lo.x, 1e-9);
+    return lo.y + (hi.y - lo.y) * t;
+  }
+
+  function match(v, x) {
+    const cands = [[5, bet3(x, 5)], [6, bet3(x, 6)], [7, bet3(x, 7)], ["∞", bet2(x)]];
+    let best = cands[0];
+    for (const c of cands) {
+      if (Math.abs(c[1] - v) < Math.abs(best[1] - v)) best = c;
+    }
+    const dev = Math.abs(best[1] - v) / Math.max(v, 1e-9) * 100;
+    return { n: best[0], dev };
+  }
+
+  function draw() {
+    g1.clearRect(0, 0, W1, H1);
+    g1.drawImage(isoStat, 0, 0, W1, H1);
+
+    const vh = dist(DH, xcur), vm = dist(DM, xcur);
+    const mh = match(vh, xcur), mm = match(vm, xcur);
+
+    // 游标
+    g1.save();
+    g1.strokeStyle = COL.cursor; g1.lineWidth = 1.6; g1.setLineDash([5, 4]);
+    g1.beginPath();
+    g1.moveTo(px1(xcur), P1.t); g1.lineTo(px1(xcur), P1.t + PH1);
+    g1.stroke();
+    g1.restore();
+
+    for (const [v, col] of [[vh, COL.hom], [vm, COL.het]]) {
+      const X = px1(xcur), Y = py1(Math.min(v, YMAX));
+      g1.fillStyle = col;
+      g1.beginPath(); g1.arc(X, Y, 5, 0, Math.PI * 2); g1.fill();
+      g1.strokeStyle = "#fff"; g1.lineWidth = 2; g1.stroke();
+    }
+
+    // 卡片
+    const hd = mh.dev < 1.5;
+    document.getElementById("hn").textContent = hd ? (mh.n === "∞" ? "二常数" : "n = " + mh.n) : "偏离";
+    document.getElementById("hd").textContent = mh.dev.toFixed(1) + "%";
+    document.getElementById("mn").textContent = mm.dev < 1.5 ? "n = " + mm.n : "偏离";
+    document.getElementById("md").textContent = mm.dev.toFixed(1) + "%";
+
+    // 说明
+    const ex = document.getElementById("expo");
+    if (xcur < 0.45) {
+      ex.innerHTML = "<b>x < 0.45</b>：两条曲线都只填第一层，与 n 无关——<b>低覆盖段分不出孔径</b>。此时两条线几乎重合。";
+    } else if (xcur < 0.58) {
+      ex.innerHTML = "<b>0.45 < x < 0.58</b>：宽分布曲线开始与 <b>n = 5</b> 重合（小孔先填）；均一曲线仍稳定在 <b>n = 7</b>。";
+    } else if (xcur < 0.66) {
+      ex.innerHTML = "<b>0.58 < x < 0.66</b>：宽分布曲线换乘到 <b>n = 6</b>（中孔）；均一曲线依旧只有 <b>n = 7</b>——它没有“换乘”。";
+    } else if (xcur < 0.75) {
+      ex.innerHTML = "<b>0.66 < x < 0.75</b>：宽分布换到 <b>n = 7</b>；均一曲线仍在 <b>n = 7</b>，两者短暂重合。";
+    } else {
+      ex.innerHTML = "<b>x > 0.75</b>：均一材料出现<b>陡台阶</b>（窄孔径 → 毛细凝聚在很窄压力区间完成）；宽分布曲线<b>平缓上升</b>（不同孔径依次凝聚）。";
+    }
+  }
+
+  function loop(now) {
+    const dt = Math.min(now - last, 60) / 1000;
+    last = now;
+    if (playing) {
+      xcur += dt * 0.1;
+      if (xcur > XMAX - 0.05) xcur = 0;
+      document.getElementById("xs").value = String(Math.round(xcur / XMAX * 1000));
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  const btn = document.getElementById("play");
+  const xs = document.getElementById("xs");
+
+  btn.addEventListener("click", () => {
+    playing = !playing;
+    btn.textContent = playing ? "⏸ 暂停" : "▶ 播放";
+  });
+  xs.addEventListener("input", () => {
+    playing = false;
+    btn.textContent = "▶ 播放";
+    xcur = (+xs.value / 1000) * XMAX;
+    draw();
+  });
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

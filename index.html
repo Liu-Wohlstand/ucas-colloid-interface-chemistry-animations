@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>国科大《胶体与界面化学》交互演示 · 中国科学院大学</title>
+<meta name="description" content="中国科学院大学（国科大）《胶体与界面化学》课程交互式 HTML 演示：双电层、动电现象、DLVO 稳定性、快速/多级聚沉动力学、BET 与吸附等温线、Kelvin 方程与吸附滞后、Liesegang 环、布朗运动、粒子形状与闪光、分形维数。">
+<meta name="keywords" content="国科大, 中国科学院大学, 胶体与界面化学, 胶体化学, 表面化学, 双电层, DLVO, 聚沉动力学, BET, 吸附等温线, 吸附滞后, Kelvin 方程, 布朗运动, Liesegang 环, 分形维数, 流变学, 凝胶, 乳状液, 微乳液, 泡沫">
+<style>
+  :root {
+    --ink:#1f2328; --sub:#6b7280; --line:#e3e7ee;
+    --cyan:#0b6bcb; --blue:#1d4ed8; --bg:#f7f8fa;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC","Segoe UI",sans-serif;
+    line-height:1.65;
+  }
+  header {
+    background:linear-gradient(135deg,#0b3d91 0%,#1565c0 60%,#1e88e5 100%);
+    color:#fff; padding:36px 22px 30px;
+  }
+  .wrap { max-width:1100px; margin:0 auto; }
+  header h1 { margin:0 0 6px; font-size:1.65em; letter-spacing:.5px; }
+  header .sub { margin:0 0 18px; font-size:.95em; opacity:.92; }
+  .search {
+    display:flex; gap:10px; max-width:640px;
+  }
+  .search input {
+    flex:1; font:inherit; font-size:1em; padding:11px 16px;
+    border-radius:10px; border:none; outline:none;
+    background:rgba(255,255,255,.96); color:#111827;
+  }
+  .search input::placeholder { color:#9aa4b2; }
+  .stats { font-size:.85em; opacity:.85; margin-top:10px; }
+
+  main { padding:22px 22px 40px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px; }
+  .chips button {
+    font:inherit; font-size:.85em; padding:6px 14px; border-radius:999px;
+    border:1px solid #cfd6e0; background:#fff; color:#374151; cursor:pointer;
+  }
+  .chips button:hover { background:#eef2f8; }
+  .chips button.on { background:var(--blue); color:#fff; border-color:transparent; }
+
+  .grid {
+    display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+    gap:14px;
+  }
+  .card {
+    display:flex; flex-direction:column; background:#fff;
+    border:1px solid var(--line); border-radius:13px; padding:16px 18px;
+    text-decoration:none; color:inherit; transition:box-shadow .15s, transform .15s;
+  }
+  .card:hover { box-shadow:0 6px 20px rgba(16,24,40,.12); transform:translateY(-2px); }
+  .card .top { display:flex; align-items:baseline; gap:8px; }
+  .card .ico { font-size:1.25em; }
+  .card h2 { margin:0; font-size:1.04em; color:#0b3d91; }
+  .card p { margin:7px 0 10px; font-size:.87em; color:#4b5563; flex:1; }
+  .card .tags { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
+  .card .tag { font-size:.72em; color:#0b6bcb; background:#eef5ff; padding:2px 8px; border-radius:999px; }
+  .card .file { font-size:.74em; color:#9aa4b2; word-break:break-all; }
+  .card .file::before { content:"📄 "; }
+
+  footer { padding:0 22px 40px; color:#6b7280; font-size:.82em; }
+  footer p { margin:6px 0; }
+
+  @media (max-width:640px) {
+    header { padding:26px 16px 24px; }
+    header h1 { font-size:1.3em; }
+    main { padding:16px 14px 30px; }
+    .grid { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <h1>国科大《胶体与界面化学》交互演示</h1>
+    <p class="sub">中国科学院大学（UCAS）胶体与界面化学课程 · 交互式 HTML 讲解动画 · 纯前端、离线可用</p>
+    <div class="search">
+      <input id="q" type="search" placeholder="搜索：双电层 / BET / 聚沉 / 滞后 / Liesegang / 布朗运动…" autocomplete="off">
+    </div>
+    <p class="stats" id="stats">共 12 个演示</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="chips" id="chips">
+    <button data-cat="all" class="on">全部</button>
+    <button data-cat="kinetics">聚沉与动力学</button>
+    <button data-cat="electro">双电层</button>
+    <button data-cat="optics">光学与形状</button>
+    <button data-cat="adsorption">吸附与 BET</button>
+    <button data-cat="liesegang">Liesegang 环</button>
+  </div>
+
+  <div class="grid" id="grid">
+
+    <a class="card" data-cat="kinetics" data-keys="快速聚沉 聚沉动力学 smoluchowski 单级 多级 母函数 扩散 碰撞 稳定性"
+       href="快速聚沉动力学-README.html">
+      <div class="top"><span class="ico">⚡</span><h2>快速聚沉动力学（完整推导）</h2></div>
+      <p>Smoluchowski 快速聚沉的系统推导：单级速率、多级方程、母函数求解与闭式解，配公式与插入图。</p>
+      <div class="tags"><span class="tag">聚沉</span><span class="tag">Smoluchowski</span><span class="tag">DLVO</span></div>
+      <span class="file">快速聚沉动力学-README.html</span>
+    </a>
+
+    <a class="card" data-cat="kinetics" data-keys="布朗运动 弹道 过阻尼 扩散 MSD 弛豫时间 朗之万 Langevin"
+       href="布朗运动-弹道vs过阻尼.html">
+      <div class="top"><span class="ico">🎯</span><h2>布朗运动：弹道 vs 过阻尼</h2></div>
+      <p>左边 t≪τp（惯性主导，⟨x²⟩∝t²，匀速直线），右边 t≫τp（摩擦主导，⟨x²⟩∝t，随机游走）；</p>
+      <div class="tags"><span class="tag">布朗运动</span><span class="tag">朗之万方程</span><span class="tag">MSD</span></div>
+      <span class="file">布朗运动-弹道vs过阻尼.html</span>
+    </a>
+
+    <a class="card" data-cat="electro" data-keys="双电层 电位分布 Debye 长度 κ 泊松 玻尔兹曼 Gouy Chapman 表面电位 滑块"
+       href="双电层电位分布-滑块.html">
+      <div class="top"><span class="ico">🔋</span><h2>扩散双电层电位分布 φ(x)</h2></div>
+      <p>五个滑块：表面电位 φ₀、浓度 c、价数 z、介电常数 εr、温度 T；完整 tanh 解与低电位近似对比，实时显示 1/κ。</p>
+      <div class="tags"><span class="tag">双电层</span><span class="tag">Debye 长度</span><span class="tag">Gouy–Chapman</span></div>
+      <span class="file">双电层电位分布-滑块.html</span>
+    </a>
+
+    <a class="card" data-cat="optics" data-keys="粒子形状 闪光 椭球 棒 片 三维 3D 光散射 投影面积"
+       href="粒子形状-闪光.html">
+      <div class="top"><span class="ico">💎</span><h2>粒子形状与闪光（3D）</h2></div>
+      <p>球 / 棒（长椭球）/ 片（扁椭球）在三维空间中转动，光沿 z 轴，投影面积决定散射光强；静止与流动切换。</p>
+      <div class="tags"><span class="tag">光散射</span><span class="tag">3D</span><span class="tag">各向异性</span></div>
+      <span class="file">粒子形状-闪光.html</span>
+    </a>
+
+    <a class="card" data-cat="adsorption" data-keys="吸附 等温线 等压线 等量线 BDDT I型 II型 III型 IV型 V型 吸附曲线"
+       href="吸附曲线-重绘.html">
+      <div class="top"><span class="ico">📈</span><h2>吸附曲线重绘</h2></div>
+      <p>等温线族、4 条等压线、H₂/Ni 三级等压、ln p–1/T 等量线、p–T 等量线，以及 BDDT I–V 型与回滞环。</p>
+      <div class="tags"><span class="tag">吸附</span><span class="tag">等温线</span><span class="tag">BDDT</span></div>
+      <span class="file">吸附曲线-重绘.html</span>
+    </a>
+
+    <a class="card" data-cat="adsorption" data-keys="吸附 滞后 滞后环 毛细凝聚 Kelvin 球面 柱面 接触角 前进角 后退角"
+       href="吸附滞后-演示.html">
+      <div class="top"><span class="ico">🔁</span><h2>吸附滞后：球面 × 柱面</h2></div>
+      <p>拖动机径 r、前进角 θa、后退角 θd，看滞后圈如何移动与变宽；动画点沿吸附支→脱附支循环。</p>
+      <div class="tags"><span class="tag">吸附滞后</span><span class="tag">Kelvin</span><span class="tag">毛细凝聚</span></div>
+      <span class="file">吸附滞后-演示.html</span>
+    </a>
+
+    <a class="card" data-cat="adsorption" data-keys="BET 二常数 三常数 吸附 c 参数 单层 多层 滑块 交互"
+       href="BET-交互演示.html">
+      <div class="top"><span class="ico">📐</span><h2>BET 交互演示</h2></div>
+      <p>c（0.1–200）与层数 n（1–25）两个滑块，实时看二常数/三常数 BET 曲线、Q₁−Q_L 与等温线类型。</p>
+      <div class="tags"><span class="tag">BET</span><span class="tag">吸附</span><span class="tag">交互</span></div>
+      <span class="file">BET-交互演示.html</span>
+    </a>
+
+    <a class="card" data-cat="adsorption" data-keys="BET 孔径 判断 层数 n 相对压力 孔隙 分布 中孔"
+       href="BET-孔径判断-演示.html">
+      <div class="top"><span class="ico">🔬</span><h2>BET：用层数 n 判断孔径</h2></div>
+      <p>层数 n 随相对压力的变化：n=5→x&lt;0.58、n=6→x&lt;0.66、n=7→x&lt;0.72；扫描游标实时匹配 n。</p>
+      <div class="tags"><span class="tag">BET</span><span class="tag">孔径分布</span></div>
+      <span class="file">BET-孔径判断-演示.html</span>
+    </a>
+
+    <a class="card" data-cat="adsorption" data-keys="BET 均一 不均一 宽分布 孔径分布 单峰 多峰 对比"
+       href="BET-均一vs宽分布.html">
+      <div class="top"><span class="ico">📊</span><h2>BET：均一 vs 宽分布</h2></div>
+      <p>蓝线=均一孔径（始终 n=7，一次偏离）；红线=宽分布（n 依次换乘 5→6→7），下方配 dV/dD 分布示意。</p>
+      <div class="tags"><span class="tag">BET</span><span class="tag">孔径分布</span><span class="tag">对比</span></div>
+      <span class="file">BET-均一vs宽分布.html</span>
+    </a>
+
+    <a class="card" data-cat="liesegang" data-keys="Liesegang 环 扩散 成核 过饱和 沉淀 反应 环带 动画"
+       href="liesegang-rings.html">
+      <div class="top"><span class="ico">🌀</span><h2>Liesegang 环：浓度为什么会“累积”</h2></div>
+      <p>桌面版胶柱动画 + 浓度剖面 c(x) + 探针点浓度–时间曲线；解释“成环只消耗一次、供给从不停”。</p>
+      <div class="tags"><span class="tag">Liesegang</span><span class="tag">成核</span><span class="tag">反应-扩散</span></div>
+      <span class="file">liesegang-rings.html</span>
+    </a>
+
+    <a class="card" data-cat="liesegang" data-keys="Liesegang 环 扩散方程 PDE 有限差分 反应 成核 数值解"
+       href="liesegang-pde.html">
+      <div class="top"><span class="ico">🧮</span><h2>Liesegang 环：扩散方程数值解</h2></div>
+      <p>显式 FTCS 解 ∂cA/∂t = D∂²cA/∂x² − k·cA·cB·g(x)；胶柱、c(x) 剖面与探针 cA(t) 锯齿曲线。</p>
+      <div class="tags"><span class="tag">PDE</span><span class="tag">数值解</span><span class="tag">Liesegang</span></div>
+      <span class="file">liesegang-pde.html</span>
+    </a>
+
+    <a class="card" data-cat="liesegang" data-keys="Liesegang 环 播放器 Python 模拟 成核 生长 滞后 熟化 时空图"
+       href="liesegang-player.html">
+      <div class="top"><span class="ico">▶️</span><h2>Liesegang 环播放器（Python 数据）</h2></div>
+      <p>回放 Python 成核–生长–滞后–熟化模拟结果：胶柱、剖面、时空图联动，“无滞后” vs “滞后+熟化”两案例。</p>
+      <div class="tags"><span class="tag">Python</span><span class="tag">回放</span><span class="tag">时空图</span></div>
+      <span class="file">liesegang-player.html</span>
+    </a>
+
+  </div>
+</main>
+
+<footer class="wrap">
+  <p>关键词：国科大 · 中国科学院大学 · 胶体与界面化学 · 胶体化学 · 表面化学 · 双电层 · 动电现象 · DLVO · 聚沉动力学 · BET · 吸附等温线 · 吸附滞后 · Kelvin 方程 · 布朗运动 · Liesegang 环 · 分形维数 · 流变学 · 凝胶 · 乳状液 · 微乳液 · 泡沫</p>
+  <p>纯前端，所有演示均可离线双击打开。Liesegang 播放器需同目录的 liesegang_data.js。</p>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+  var q = document.getElementById("q");
+  var cards = Array.prototype.slice.call(document.querySelectorAll(".card"));
+  var chips = Array.prototype.slice.call(document.querySelectorAll("#chips button"));
+  var stats = document.getElementById("stats");
+  var cat = "all";
+
+  function apply() {
+    var kw = q.value.trim().toLowerCase();
+    var shown = 0;
+    cards.forEach(function (c) {
+      var text = (c.getAttribute("data-keys") || "") + " " + c.textContent;
+      var okCat = (cat === "all" || c.getAttribute("data-cat") === cat);
+      var okKw = !kw || text.toLowerCase().indexOf(kw) !== -1;
+      var ok = okCat && okKw;
+      c.style.display = ok ? "" : "none";
+      if (ok) shown++;
+    });
+    stats.textContent = "共 " + cards.length + " 个演示" +
+      (shown === cards.length ? "" : " · 当前显示 " + shown + " 个");
+  }
+
+  q.addEventListener("input", apply);
+
+  chips.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      chips.forEach(function (b) { b.classList.remove("on"); });
+      btn.classList.add("on");
+      cat = btn.getAttribute("data-cat");
+      apply();
+    });
+  });
+
+  apply();
+})();
+</script>
+</body>
+</html>
