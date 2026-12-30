@@ -1,2 +1,24 @@
-# ucas-colloid-interface-chemistry-animations
-中国科学院大学（国科大）《胶体与界面化学》课程交互式 HTML 讲解动画：双电层、动电现象、DLVO 稳定性、快速/多级聚沉动力学、BET 与吸附等温线、Kelvin 方程与吸附滞后、流变学、凝胶、乳状液/微乳液/泡沫、Liesegang 环、布朗运动与分形维数。UCAS Colloid &amp; Interface Chemistry interactive demos.
+# 国科大《胶体与界面化学》交互式讲解动画
+
+**中国科学院大学（国科大）胶体与界面化学课程**配套的交互式 HTML 演示。
+纯前端、离线可用，直接双击打开。
+
+> 关键词：中国科学院大学 / 国科大 / 胶体与界面化学 / 胶体化学 /
+> 表面化学 / 双电层 / DLVO 理论 / 聚沉动力学 / 布朗运动 /
+> 吸附等温线 / BET / Kelvin 方程 / 吸附滞后 / 流变学 /
+> 凝胶 / 乳状液 / 微乳液 / 泡沫 / Liesegang 环 / 分形维数
+
+## 内容一览
+
+| 模块 | 文件 | 说明 |
+|---|---|---|
+| 快速聚沉动力学 | `快速聚沉动力学-README.html` | Smoluchowski 单级/多级聚沉 |
+| 双电层电位分布 | `双电层电位分布-滑块.html` | φ₀、c、z、εr、T 滑块 |
+| 布朗运动 | `布朗运动-弹道vs过阻尼.html` | 弹道区 vs 扩散区 |
+| 粒子形状与闪光 | `粒子形状-闪光.html` | 球/棒/片的 3D 投影 |
+| 吸附曲线 | `吸附曲线-重绘.html` | 等温/等压/等量线 |
+| 吸附滞后 | `吸附滞后-演示.html` | 球面 vs 柱面 |
+| BET 交互 | `BET-交互演示.html` | c、n 滑块 |
+| BET 孔径判断 | `BET-孔径判断-演示.html` | 层数 n 判断孔径 |
+| BET 均一性对比 | `BET-均一vs宽分布.html` | 单峰 vs 多峰 |
+| Liesegang 环 | `liesegang-player.html` 等 | 扩散-反应模型 |
